@@ -135,10 +135,10 @@ crates.io의 철회되지 않은 최신 정식 배포판을 docs.rs와 대조했
 | 메서드와 경로 | 선행 조건과 결과 |
 | --- | --- |
 | GET `/session`, GET `/flows/{id}` | 자기 세션·CSRF 값과 현재 브라우저에 묶인 거래의 표시 정보만 반환한다. |
-| POST `/enrollments/redeem` | 초기 관리자 또는 초대 토큰을 한 번 소비해 대상이 고정된 등록 전용 세션을 연다. |
+| POST `/enrollments/redeem` | 초기 관리자, 초대 또는 기존 사용자 재등록 토큰을 한 번 소비해 대상이 고정된 등록 전용 세션을 연다. |
 | POST `/login/passkey/options`, `/login/passkey/finish` | 기기의 계정 선택으로 인증을 시작한다. 로그인명 입력은 예비 경로다. 서명 검증 후 세션을 교체한다. 재인증은 대상 동작과 현재 사용자에 묶는다. |
-| GET `/passkeys`, POST `/passkeys/register/options`, `/passkeys/register/finish`, DELETE `/passkeys/{id}` | 본인 기기만 관리한다. 등록 전용 세션은 새 키 추가만 허용한다. 일반 변경은 최근 패스키 인증이 필요하다. |
-| POST `/flows/{id}/consent`, POST `/logout` | 서버에 기록한 범위에 허용/거절하거나 현재 세션과 연결된 토큰을 폐기한다. |
+| GET `/passkeys`, POST `/passkeys/register/options`, `/passkeys/register/finish`, PATCH·DELETE `/passkeys/{id}` | 본인 기기만 관리한다. 등록 전용 세션은 새 키 추가만 허용한다. 일반 세션에서 추가와 삭제에는 5분 이내 UV 인증이 필요하다. |
+| POST `/flows/{id}/consent`, POST `/logout`(이 경로만 /api/v1 접두사 없음) | 서버에 기록한 범위에 허용/거절하거나 현재 세션과 연결된 토큰을 폐기한다. |
 | GET `/recovery`, POST `/recovery/generate`, DELETE `/recovery`, POST `/login/recovery` (v0.2) | 남은 개수 조회, 새 묶음 발급, 전체 폐기, 로그인명과 코드로 복구를 수행한다. |
 | POST `/login/password`, `/login/totp`, PUT `/password`, POST `/totp/setup`, `/totp/confirm`, DELETE `/totp` (선택) | 패스키로 재인증한 뒤 두 요소를 등록한다. 로그인 1단계에서는 TOTP 확인용 거래만 발급한다. |
 
@@ -265,19 +265,19 @@ TLS를 끝내는 Cloudflare와 LXC 관리자, 실행 중인 OP는 신뢰 경계 
 운영과 분리한 공개 HTTPS 시험 issuer, 가상 사용자, 시험 전용 RP를 사용한다. 시험 도구로 운영 비밀을 보내지 않는다.
 
 - 정적 등록이므로 `client_secret_basic` 두 개와 `client_secret_post` 한 개를 등록한다. 공식 호스팅 환경의 콜백은 `https://www.certification.openid.net/test/a/<ALIAS>/callback`이며 실행 시 실제 값과 대조한다.
-- **v0.1**에 Config OP 전체를 통과하고 Basic OP 전체를 처음 실행해 차이를 기록한다. 도구가 모든 양성 사례에 S256을 보내는지는 미확인이다. 충돌 시 시험 설정·버전과 재현 절차를 남기고 통과로 계산하지 않는다.
+- **v0.1 배포 후** 공개 시험 주소에서 Config OP를 실행하고 이후 Basic OP 실행 결과와 차이를 기록한다. [준비 절차](CONFORMANCE.md)를 따른다. 도구가 모든 양성 사례에 S256을 보내는지는 미확인이다. 충돌 시 시험 설정·버전과 재현 절차를 남기고 통과로 계산하지 않는다.
 - **v0.2**에 Basic OP와 Config OP 전체 통과를 요구하고 RP-Initiated Logout OP도 실행한다. **v0.3**부터 세 프로파일 모두 회귀 시험한다. 지원하지 않는 Dynamic·Implicit·Hybrid·Form Post OP는 제외한다.
 - 출시 후보마다 도구 버전·설정·결과와 민감 정보를 지운 증거를 보관한다. FAILED·INTERRUPTED는 0건이어야 하며 REVIEW·WARNING·SKIPPED는 사유와 근거를 검토한다. 필수 동작 누락을 건너뛰기로 처리하지 않는다.
 - 공식 인증 제출은 별도 결정이다. 로그아웃 인증 제출에는 RP-Initiated 외에 추가 로그아웃 프로파일이 하나 이상 필요하므로 현재 범위에서는 해당 인증을 주장하지 않는다.
 
 ## 10. 단계별 완료 기준
 
-각 단계에서는 앞 단계의 보안 시험을 다시 통과해야 한다. v0.1 1단계의 로컬 시험 결과는 [구현 현황](STATUS.md)에 기록한다.
+각 단계에서는 앞 단계의 보안 시험을 다시 통과해야 한다. v0.1 1·2단계의 로컬 시험 결과는 [구현 현황](STATUS.md)에 기록한다.
 
 | 단계 | 범위 | 다음 단계로 넘어가는 조건 |
 | --- | --- | --- |
-| v0.1 · 1단계(이번) | 단일 바이너리, CLI 초기화와 사용자·RP·키 관리, 패스키, 동의, 코드 흐름·UserInfo, 기본 화면과 감사 | 임시 DB와 소프트웨어 인증기로 HTTP 통합 시험, 로컬 시험 RP 로그인 완료 |
-| v0.1 · 2단계 | 테마 파일·미리보기, Docker, 백업 명령, Config OP 시험 | LXC와 Tunnel에서 Access의 IdP 테스트와 실제 시험 앱 로그인 성공. 미허용 사용자 거절, 키 회전·복원, 테마 교체와 기본 복귀 확인. Config OP 통과 및 Basic OP 결과 확보 |
+| v0.1 · 1단계 | 단일 바이너리, CLI 초기화와 사용자·RP·키 관리, 패스키, 동의, 코드 흐름·UserInfo, 기본 화면과 감사 | 임시 DB와 소프트웨어 인증기로 HTTP 통합 시험, 로컬 시험 RP 로그인 완료 |
+| v0.1 · 2단계 | 계정 패스키 관리·관리자 재등록, 자체 로그아웃, 테마 v1·관리자 미리보기, Docker, 온라인 백업과 오프라인 복원 | 1단계 회귀 및 영역별 시험, 패스키 교체와 세션 무효화, 테마 게시·복귀·화면 캡처, 복원 후 동일 키로 로그인, 로컬 컨테이너 discovery 확인. Config OP는 설정만 준비하고 공개 배포 후 호스팅 스위트에서 실행 |
 | v0.2 · 복구와 두 번째 RP | 복구 코드·알림, 그룹 클레임, RP 로그아웃, 메모 앱 연동 | 패스키 전부 분실부터 새 키 로그인까지 재현. Access와 메모 앱의 권한 격리 및 로그아웃 범위 확인. Basic·Config OP 통과, 로그아웃 결과 확보 |
 | v0.3 · 운영 화면 | 관리 API·화면, 테마 게시·복귀, 재인증 승인과 운영 절차 정리 | 관리자 권한 우회 및 동시 변경 시험, 이전 버전 업그레이드·복원 훈련, 세 프로파일 통과. 낮은 위험의 RP 하나를 전환하고 원복 검증 |
 | v0.4 후보 · 선택 인증과 전달 준비 | 수요가 있으면 비밀번호+TOTP, 배포·의존성·라이선스 자료 | 기능을 꺼도 패스키 경로 유지, 켰을 때 두 요소 강제, 별도 환경에서 설치·복원 재현. 회사 전달 전 라이선스 고지 확인과 독립 보안 검토 |
