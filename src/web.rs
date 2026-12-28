@@ -244,6 +244,16 @@ pub async fn serve(c: Config, pool: SqlitePool, root: [u8; 32]) -> Result<()> {
         .timeout(Duration::from_secs(120))
         .build()?;
     let listener = tokio::net::TcpListener::bind(c.listen).await?;
+    config::prune(&pool).await?;
+    let maintenance = pool.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(300)).await;
+            if config::prune(&maintenance).await.is_err() {
+                eprintln!(r#"{{"event":"prune","result":"failed"}}"#);
+            }
+        }
+    });
     let a = Arc::new(Server {
         c,
         pool,

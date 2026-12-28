@@ -101,3 +101,26 @@ impl Config {
         Ok(db)
     }
 }
+
+// Delete dependants first. A consumed code must remain available for replay
+// detection while its access token could still be presented.
+pub async fn prune(pool: &SqlitePool) -> Result<()> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let t = crate::now();
+    for statement in [
+        "DELETE FROM auth_requests WHERE expires<=?",
+        "DELETE FROM access_tokens WHERE expires<=?",
+        "DELETE FROM authorization_codes WHERE expires<=? AND NOT EXISTS
+             (SELECT 1 FROM access_tokens WHERE code=authorization_codes.hash)",
+        "DELETE FROM sessions WHERE (expires<=? OR revoked IS NOT NULL)
+             AND NOT EXISTS (SELECT 1 FROM auth_requests WHERE session=sessions.hash)
+             AND NOT EXISTS (SELECT 1 FROM authorization_codes WHERE session=sessions.hash)",
+        "DELETE FROM enrollments WHERE expires<=? AND NOT EXISTS
+             (SELECT 1 FROM sessions WHERE enrollment=enrollments.hash)",
+        "DELETE FROM audit_events WHERE at < ? - 7776000",
+    ] {
+        sqlx::query(statement).bind(t).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
