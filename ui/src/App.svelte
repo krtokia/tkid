@@ -13,9 +13,14 @@
   let account = $state({ items: [] })
   let controller
   const path = location.pathname
+  const preview = path === '/admin/preview'
+  const params = new URLSearchParams(location.search)
+  const english = navigator.language.startsWith('en')
+  let copy = $state({})
   const id = path.startsWith('/flow/') ? path.split('/')[2] : null
 
   async function api(url, data, method = 'POST') {
+    if (preview && !url.startsWith('theme?')) throw new Error('미리보기')
     const res = await fetch(
       url === 'logout' ? '/logout' : '/api/v1/' + url,
       data === undefined
@@ -33,6 +38,20 @@
           : '요청을 확인할 수 없습니다. 다시 시도해 주세요.',
       )
     return res.json()
+  }
+  async function applyTheme() {
+    const query = preview ? '?theme=' + encodeURIComponent(params.get('theme')) : ''
+    const selected = await api('theme' + query)
+    const sheet = document.createElement('link')
+    sheet.rel = 'stylesheet'
+    sheet.href = '/themes/' + selected.id + '/style.css'
+    if (preview) document.documentElement.dataset.mode = params.get('mode')
+    await new Promise((resolve, reject) => {
+      sheet.onload = resolve
+      sheet.onerror = reject
+      document.head.appendChild(sheet)
+    })
+    copy = selected.copy[english ? 'en' : 'ko']
   }
   async function start() {
     try {
@@ -60,8 +79,32 @@
       stage = 'error'
     }
   }
+  async function initialize() {
+    try {
+      await applyTheme()
+    } catch {
+      if (preview) {
+        stage = 'error'
+        return
+      }
+    }
+    if (!preview) return start()
+    stage = params.get('screen')
+    session = { issuer: location.origin, login: 'minji' }
+    if (stage === 'consent' || stage === 'login')
+      flow = {
+        app: '모아 노트',
+        host: 'notes.example.test',
+        login: 'minji',
+        scopes: 'openid profile email',
+      }
+    account = {
+      recent: true,
+      items: [{ id: 'example', name: '내 휴대폰', created: 1780272000, last_used: 1798156800 }],
+    }
+  }
   onMount(() => {
-    start()
+    initialize()
     return () => controller?.abort()
   })
   function proceed() {
@@ -158,14 +201,14 @@
   }
 </script>
 
-<div class="panel">
+<div class="panel" inert={preview}>
   <header>
     <div class="brand">
       <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
         <rect width="28" height="28" rx="8" fill="currentColor" />
         <path
           d="M8 14h12m-6-6v12m-5-2 5 4 5-4"
-          stroke="white"
+          stroke="var(--button-text)"
           stroke-width="2.4"
           stroke-linecap="round"
           stroke-linejoin="round"
@@ -175,15 +218,64 @@
     <span>{session.issuer || location.origin}</span>
   </header>
   {#if flow.app}
-    <aside><strong>{flow.app}</strong><span>{flow.host}</span></aside>
+    <aside>
+      <div class="app-icon">
+        <svg
+          aria-hidden="true"
+          width="20"
+          height="20"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+        >
+          <rect x="3" y="3" width="7" height="7" rx="2" /><rect
+            x="14"
+            y="3"
+            width="7"
+            height="7"
+            rx="2"
+          /><rect x="3" y="14" width="7" height="7" rx="2" /><rect
+            x="14"
+            y="14"
+            width="7"
+            height="7"
+            rx="2"
+          />
+        </svg>
+      </div>
+      <div><strong>{flow.app}</strong><span>{flow.host}</span></div>
+    </aside>
   {/if}
-  <section aria-live="polite">
+  <section class={{ consent: stage === 'consent' }} aria-live="polite">
     {#if stage === 'loading'}
       <p>요청을 확인하고 있습니다.</p>
     {:else if stage === 'login'}
-      <h1>패스키로 로그인</h1>
-      <p>기기에서 계정을 선택하고 잠금을 해제하세요.</p>
-      <button disabled={busy} onclick={() => authenticate()}>패스키 사용</button>
+      <h1>{copy.title ?? (english ? 'Sign in with a passkey' : '패스키로 로그인')}</h1>
+      <p>
+        {copy.welcome ??
+          (english
+            ? 'Choose an account and unlock your device.'
+            : '기기에서 계정을 선택하고 잠금을 해제하세요.')}
+      </p>
+      <button class="primary" disabled={busy} onclick={() => authenticate()}>
+        <svg
+          aria-hidden="true"
+          width="22"
+          height="22"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.9"
+          stroke-linejoin="round"
+          stroke-linecap="round"
+        >
+          <circle cx="9" cy="7" r="3.5" /><path
+            d="M2 20v-2a6 6 0 0 1 10-4.5M18 15v7l2-2-2-2 2-2"
+          /><circle cx="18" cy="11.5" r="3.5" />
+        </svg>
+        패스키 사용
+      </button>
       <button class="text" aria-expanded={named} onclick={() => (named = !named)}>
         로그인명으로 찾기
       </button>
@@ -200,7 +292,8 @@
           <button disabled={busy} class="secondary">이 계정으로 인증</button>
         </form>
       {/if}
-      {#if !id}<a href="/enroll">초대받은 계정 등록</a>{/if}
+      {#if copy.help}<p class="help">{copy.help}</p>{/if}
+      {#if !id && !preview}<a href="/enroll">초대받은 계정 등록</a>{/if}
     {:else if stage === 'enroll'}
       <h1>계정 등록</h1>
       <p>관리자가 전달한 일회용 등록 토큰을 입력하세요.</p>
