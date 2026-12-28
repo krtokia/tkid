@@ -98,6 +98,19 @@ async fn protect(
     req: Request,
     next: Next,
 ) -> Response {
+    if req.uri().path() == "/healthz" && req.method() == Method::GET {
+        return if peer.ip().is_loopback()
+            && sqlx::query("SELECT 1 FROM instance_state")
+                .fetch_one(&a.pool)
+                .await
+                .is_ok()
+        {
+            StatusCode::OK
+        } else {
+            StatusCode::SERVICE_UNAVAILABLE
+        }
+        .into_response();
+    }
     let rid = uuid::Uuid::new_v4().to_string();
     let mut res = guard(a, peer.ip(), req, next, &rid)
         .await
@@ -364,6 +377,26 @@ pub async fn serve(c: Config, pool: SqlitePool, root: [u8; 32]) -> Result<()> {
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
     .await?;
+    Ok(())
+}
+
+pub fn healthcheck(mut addr: SocketAddr) -> Result<()> {
+    use std::io::{Read, Write};
+    if addr.ip().is_unspecified() {
+        addr.set_ip(if addr.is_ipv4() {
+            std::net::Ipv4Addr::LOCALHOST.into()
+        } else {
+            std::net::Ipv6Addr::LOCALHOST.into()
+        });
+    }
+    let timeout = Duration::from_secs(2);
+    let mut socket = std::net::TcpStream::connect_timeout(&addr, timeout)?;
+    socket.set_read_timeout(Some(timeout))?;
+    socket.set_write_timeout(Some(timeout))?;
+    socket.write_all(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")?;
+    let mut status = [0; 12];
+    socket.read_exact(&mut status)?;
+    ensure!(&status == b"HTTP/1.1 200", "not ready");
     Ok(())
 }
 

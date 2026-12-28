@@ -1,0 +1,17 @@
+**
+!Cargo.toml
+!Cargo.lock
+!build.rs
+!rust-toolchain.toml
+!src/
+!src/**
+!migrations/
+!migrations/**
+!ui/
+!ui/package*.json
+!ui/index.html
+!ui/vite.config.js
+!ui/src/
+!ui/src/**
+ui/node_modules
+ui/dist

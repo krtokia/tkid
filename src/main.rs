@@ -46,6 +46,9 @@ async fn main() -> Result<()> {
     use clap::Parser;
     let args = cli::Args::parse();
     let config = Config::load()?;
+    if matches!(args.cmd, cli::Command::Healthcheck) {
+        return web::healthcheck(config.listen);
+    }
     let root = config.root()?;
     let _lock = backup::lock(
         &config.data_dir,
