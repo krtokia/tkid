@@ -257,6 +257,35 @@ try {
   cli(['init', 'other', 'a@example.test'], false)
   cli(['user', 'disable', 'admin'], false)
   cli(['user', 'verify-email', 'admin', '--evidence', 'fixture'])
+  if (group === 'backup_restore') {
+    await authenticate()
+    const code = callback(await consent(await flow(await authorize(), 'consent'), true))
+    const jwks = (await http('/jwks')).data
+    const archive = cli(['backup', dir + '/backups'])
+    cli(['restore', archive], false)
+    await stop()
+    db.close()
+    db = null
+    writeFileSync(dir + '/wrong', Buffer.alloc(32, 7))
+    env.TKID_ROOT_KEY_FILE = dir + '/wrong'
+    cli(['restore', archive], false)
+    env.TKID_ROOT_KEY_FILE = dir + '/fixture'
+    assert.ok(cli(['user', 'list']).includes('admin'))
+    rmSync(env.TKID_DATA_DIR, { recursive: true })
+    cli(['restore', archive])
+    db = new DatabaseSync(dir + '/data/tkid.db')
+    await start()
+    assert.deepEqual((await http('/jwks')).data, jwks)
+    assert.equal((await session()).login, null)
+    assert.equal((await exchange(code)).data.error, 'invalid_grant')
+    await authenticate()
+    const result = await exchange(callback(await authorize()))
+    assert.equal(result.status, 200)
+    await verifyJwt(result.data)
+    await stop()
+    writeFileSync(archive + '.sha256', 'invalid')
+    cli(['restore', archive], false)
+  }
   if (group === 'logout') {
     await authenticate()
     const code = callback(await consent(await flow(await authorize(), 'consent'), true))

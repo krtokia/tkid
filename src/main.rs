@@ -1,3 +1,4 @@
+mod backup;
 mod cli;
 mod config;
 mod keys;
@@ -46,6 +47,13 @@ async fn main() -> Result<()> {
     let args = cli::Args::parse();
     let config = Config::load()?;
     let root = config.root()?;
+    let _lock = backup::lock(
+        &config.data_dir,
+        matches!(args.cmd, cli::Command::Restore { .. }),
+    )?;
+    if let cli::Command::Restore { path } = args.cmd {
+        return backup::restore(config, &root, &path).await;
+    }
     let db = config.db().await?;
     let serve = matches!(args.cmd, cli::Command::Serve);
     cli::run(args, &db, &config, &root).await?;

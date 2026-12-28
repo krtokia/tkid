@@ -11,6 +11,12 @@ pub struct Args {
 #[derive(Subcommand)]
 pub enum Command {
     Serve,
+    Backup {
+        path: std::path::PathBuf,
+    },
+    Restore {
+        path: std::path::PathBuf,
+    },
     Init(Person),
     #[command(subcommand)]
     User(User),
@@ -267,6 +273,11 @@ pub async fn run(args: Args, pool: &SqlitePool, c: &Config, root: &[u8]) -> Resu
         );
     }
     let (event, target) = match args.cmd {
+        Command::Restore { .. } => unreachable!(),
+        Command::Backup { path } => {
+            backup::create(db, c, root, &path).await?;
+            ("backup", String::new())
+        }
         Command::Serve => {
             tx.commit().await?;
             return Ok(());

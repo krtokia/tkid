@@ -27,6 +27,7 @@ rp_tests!(
     prompt,
     passkeys,
     logout,
+    backup_restore,
     account_keys,
     user_enroll,
     session_csrf,
@@ -74,7 +75,11 @@ fn local_rp(group: &str) {
     }
     assert_eq!(
         count,
-        if group == "oidc_flow" { 2 } else { 0 },
+        match group {
+            "oidc_flow" => 2,
+            "backup_restore" => 1,
+            _ => 0,
+        },
         "expected both signing keys"
     );
 }
