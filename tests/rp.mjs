@@ -257,10 +257,52 @@ try {
   cli(['init', 'other', 'a@example.test'], false)
   cli(['user', 'disable', 'admin'], false)
   cli(['user', 'verify-email', 'admin', '--evidence', 'fixture'])
+  if (group === 'themes') {
+    const preview = '/admin/preview?theme=default&screen=login&mode=light'
+    assert.equal((await http(preview)).status, 403)
+    const current = async () => (await api('theme')).data.id
+    assert.equal(await current(), 'default')
+    const id = cli(['theme', 'import', resolve('examples/themes/noir')])
+    assert.ok(cli(['theme', 'list']).includes(id))
+    assert.equal((await http('/themes/' + id + '/style.css')).status, 403)
+    cli(['theme', 'publish', id], false)
+    await authenticate()
+    for (const screen of ['login', 'enroll', 'consent', 'error', 'account']) {
+      assert.equal(
+        (await http('/admin/preview?theme=' + id + '&screen=' + screen + '&mode=dark')).status,
+        200,
+      )
+    }
+    assert.equal((await http('/themes/' + id + '/style.css')).status, 200)
+    cli(['theme', 'publish', id])
+    assert.equal(await current(), id)
+    cli(['theme', 'rollback'])
+    assert.equal(await current(), 'default')
+    cli(['theme', 'rollback'])
+    assert.equal(await current(), id)
+    cli(['theme', 'reset'])
+    assert.equal(await current(), 'default')
+    cli(['theme', 'publish', id])
+    db.exec("UPDATE themes SET manifest='broken'")
+    assert.equal(await current(), 'default')
+    cli(['theme', 'publish', id], false)
+    const grant = cli(['user', 'invite', 'viewer', 'viewer@example.test'])
+    await api(redeem, { token: grant })
+    await session()
+    const viewer = new Authenticator(issuer)
+    await api(reg + 'finish', viewer.respond((await api(reg + 'options', {})).data))
+    await session()
+    await authenticate({}, {}, 200, viewer)
+    assert.equal((await http(preview)).status, 403)
+    await api('theme?theme=default', undefined, 403)
+    assert.equal((await http('/themes/' + id + '/style.css')).status, 400)
+  }
   if (group === 'backup_restore') {
     await authenticate()
     const code = callback(await consent(await flow(await authorize(), 'consent'), true))
     const jwks = (await http('/jwks')).data
+    const theme = cli(['theme', 'import', resolve('examples/themes/valley')])
+    cli(['theme', 'publish', theme])
     const archive = cli(['backup', dir + '/backups'])
     cli(['restore', archive], false)
     await stop()
@@ -276,6 +318,11 @@ try {
     db = new DatabaseSync(dir + '/data/tkid.db')
     await start()
     assert.deepEqual((await http('/jwks')).data, jwks)
+    assert.equal((await api('theme')).data.id, theme)
+    assert.equal(
+      (await http('/themes/' + theme + '/image')).headers.get('content-type'),
+      'image/png',
+    )
     assert.equal((await session()).login, null)
     assert.equal((await exchange(code)).data.error, 'invalid_grant')
     await authenticate()

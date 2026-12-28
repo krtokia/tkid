@@ -1,0 +1,36 @@
+schema_version = 1
+name = "Noir"
+
+[colors.light]
+background = "#222323"
+surface = "#303132"
+text = "#ffffff"
+accent = "#e4f6a1"
+focus = "#d1f558"
+error = "#ffabaa"
+
+[colors.dark]
+background = "#0c0d0e"
+surface = "#171819"
+text = "#f7f8f7"
+accent = "#cef570"
+focus = "#d1f558"
+error = "#ffabaa"
+
+[layout]
+width = 404
+padding = 28
+radius = 6
+
+[typography]
+size = 15
+weight = 500
+leading = 1.5
+
+[copy.ko]
+title = "계정에 로그인"
+welcome = "이 기기의 패스키로 계속하세요."
+
+[copy.en]
+title = "Sign in"
+welcome = "Continue with a passkey on this device."

@@ -329,6 +329,9 @@ pub async fn serve(c: Config, pool: SqlitePool, root: [u8; 32]) -> Result<()> {
     let app = Router::new()
         .route("/", get(|| async { page() }))
         .route("/logout", post(logout))
+        .route("/admin/preview", get(theme::preview))
+        .route("/api/v1/theme", get(theme::settings))
+        .route("/themes/{id}/{kind}", get(theme::asset))
         .route("/account", get(|| async { page() }))
         .route("/api/v1/passkeys", get(p::account))
         .route(

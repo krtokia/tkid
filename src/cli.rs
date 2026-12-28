@@ -12,6 +12,8 @@ pub struct Args {
 pub enum Command {
     Serve,
     Healthcheck,
+    #[command(subcommand)]
+    Theme(theme::Command),
     Backup {
         path: std::path::PathBuf,
     },
@@ -254,6 +256,9 @@ pub async fn run(args: Args, pool: &SqlitePool, c: &Config, root: &[u8]) -> Resu
     // Local OS access remains mandatory. Sensitive changes also need a fresh
     // passkey verification by an active administrator on this instance.
     let sensitive = match &args.cmd {
+        Command::Theme(
+            theme::Command::Publish { .. } | theme::Command::Rollback | theme::Command::Reset,
+        ) => true,
         Command::Client(Client::RotateSecret { .. }) => true,
         Command::Client(Client::Set { options, .. }) => !options.redirect.is_empty(),
         _ => false,
@@ -274,6 +279,13 @@ pub async fn run(args: Args, pool: &SqlitePool, c: &Config, root: &[u8]) -> Resu
         );
     }
     let (event, target) = match args.cmd {
+        Command::Theme(cmd) => {
+            let result = theme::manage(db, cmd).await?;
+            if result.0 == "theme-import" {
+                output = Some(result.1.clone());
+            }
+            result
+        }
         Command::Healthcheck | Command::Restore { .. } => unreachable!(),
         Command::Backup { path } => {
             backup::create(db, c, root, &path).await?;

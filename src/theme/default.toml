@@ -1,0 +1,40 @@
+schema_version = 1
+name = "tkid"
+
+[background]
+kind = "solid"
+align = "center"
+fit = "cover"
+overlay = 0
+
+[colors.light]
+background = "#f1f5fc"
+surface = "#ffffff"
+text = "#16243d"
+accent = "#2753cb"
+error = "#ac2639"
+focus = "#3164d4"
+
+[colors.dark]
+background = "#0d1526"
+surface = "#182339"
+text = "#f0f4fe"
+accent = "#a5bfff"
+error = "#ff9696"
+focus = "#91b5ff"
+
+[typography]
+font = "system"
+size = 16
+weight = 400
+leading = 1.55
+
+[layout]
+placement = "center"
+width = 448
+padding = 36
+radius = 22
+mobile = "center"
+
+[copy.ko]
+[copy.en]

@@ -28,6 +28,7 @@ rp_tests!(
     passkeys,
     logout,
     backup_restore,
+    themes,
     account_keys,
     user_enroll,
     session_csrf,

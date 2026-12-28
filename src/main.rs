@@ -4,6 +4,7 @@ mod config;
 mod keys;
 mod oidc;
 mod passkeys;
+mod theme;
 mod web;
 use anyhow::{Context, Result, ensure};
 use config::Config;
@@ -45,6 +46,9 @@ async fn audit(
 async fn main() -> Result<()> {
     use clap::Parser;
     let args = cli::Args::parse();
+    if let cli::Command::Theme(theme::Command::Validate { dir }) = &args.cmd {
+        return theme::validate(dir);
+    }
     let config = Config::load()?;
     if matches!(args.cmd, cli::Command::Healthcheck) {
         return web::healthcheck(config.listen);
