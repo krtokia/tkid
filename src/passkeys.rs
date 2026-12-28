@@ -1,0 +1,253 @@
+use super::{web::*, *};
+use axum::{
+    Extension, Json,
+    extract::State,
+    response::{IntoResponse, Response},
+};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+use serde::Deserialize;
+use webauthn_rs::prelude::*;
+
+enum Ceremony {
+    Register(PasskeyRegistration),
+    Login {
+        state: DiscoverableAuthentication,
+        login: Option<String>,
+        flow: Option<String>,
+    },
+}
+pub struct Pending {
+    expires: i64,
+    binding: String,
+    sid: String,
+    action: Ceremony,
+}
+fn save(a: &App, b: &Browser, action: Ceremony, options: Value) -> Reply {
+    let mut items = a.pending.lock().unwrap();
+    items.retain(|_, v| v.expires > now());
+    if items.len() >= 1024 || items.values().filter(|v| v.binding == b.binding).count() >= 8 {
+        return Ok(axum::http::StatusCode::TOO_MANY_REQUESTS.into_response());
+    }
+    let id = random()?;
+    items.insert(
+        id.clone(),
+        Pending {
+            expires: now() + 120,
+            binding: b.binding.clone(),
+            sid: b.sid.clone(),
+            action,
+        },
+    );
+    Ok(Json(json!({"id":id,"publicKey":options["publicKey"]})).into_response())
+}
+fn take(a: &App, b: &Browser, id: &str) -> Result<Ceremony> {
+    let mut map = a.pending.lock().unwrap();
+    let v = map.get(id).context("expired")?;
+    ensure!(v.binding == b.binding && v.sid == b.sid && v.expires > now());
+    Ok(map.remove(id).unwrap().action)
+}
+fn response(raw: &str) -> Response {
+    let mut r = Json(json!({"ok":true})).into_response();
+    set_cookie(&mut r, "tkid", raw);
+    r
+}
+#[derive(Deserialize)]
+pub struct Redeem {
+    token: String,
+}
+pub async fn redeem(
+    State(a): State<App>,
+    Extension(b): Extension<Browser>,
+    Json(p): Json<Redeem>,
+) -> Reply {
+    let mut tx = a.pool.begin_with("BEGIN IMMEDIATE").await?;
+    let hash = digest("enroll", &p.token);
+    let row=sqlx::query("UPDATE enrollments SET consumed=? WHERE hash=? AND consumed IS NULL AND expires>? AND generation=(SELECT generation FROM instance_state) RETURNING generation,expires,user_id").bind(now()).bind(&hash).bind(now()).fetch_one(&mut *tx).await?;
+    let raw = random()?;
+    sqlx::query("INSERT INTO sessions(hash,enrollment,method,generation,auth_time,touched,expires) VALUES(?,?,'enroll',?,?,?,?)")
+ .bind(digest("session",&raw)).bind(hash).bind(row.get::<i64,_>("generation")).bind(now()).bind(now()).bind(row.get::<i64,_>("expires")).execute(&mut *tx).await?;
+    audit(
+        &mut tx,
+        "browser",
+        row.get("user_id"),
+        "redeem",
+        true,
+        &b.rid,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(response(&raw))
+}
+async fn enrollment(db: &mut SqliteConnection, b: &Browser) -> Result<sqlx::sqlite::SqliteRow> {
+    Ok(sqlx::query("SELECT e.* FROM sessions s JOIN enrollments e ON e.hash=s.enrollment JOIN instance_state i ON i.generation=e.generation WHERE s.hash=? AND s.revoked IS NULL AND e.expires>? AND i.initialized!=e.admin").bind(&b.sid).bind(now()).fetch_one(db).await?)
+}
+pub async fn register(
+    State(a): State<App>,
+    Extension(b): Extension<Browser>,
+    Json(_): Json<Value>,
+) -> Reply {
+    let mut db = a.pool.acquire().await?;
+    let row = enrollment(&mut db, &b).await?;
+    let (opts, state) = a.wa.start_passkey_registration(
+        Uuid::parse_str(row.get("user_id"))?,
+        row.get("login"),
+        row.get("name"),
+        None,
+    )?;
+    let mut v = serde_json::to_value(opts)?;
+    let selection = &mut v["publicKey"]["authenticatorSelection"];
+    selection["residentKey"] = json!("required");
+    selection["requireResidentKey"] = json!(true);
+    save(&a, &b, Ceremony::Register(state), v)
+}
+#[derive(Deserialize)]
+pub struct Finish {
+    id: String,
+    credential: Value,
+}
+fn validate(a: &App, v: &Value, kind: &str) -> Result<()> {
+    let data: Value = serde_json::from_slice(
+        &B64.decode(v["response"]["clientDataJSON"].as_str().context("data")?)?,
+    )?;
+    ensure!(
+        v["type"] == "public-key"
+            && v["id"] == v["rawId"]
+            && data["origin"] == a.c.issuer
+            && data["type"] == kind
+            && data.get("crossOrigin").is_none_or(|x| x == false)
+            && data.get("topOrigin").is_none()
+    );
+    Ok(())
+}
+pub async fn registered(
+    State(a): State<App>,
+    Extension(b): Extension<Browser>,
+    Json(p): Json<Finish>,
+) -> Reply {
+    let Ceremony::Register(state) = take(&a, &b, &p.id)? else {
+        return Err(anyhow::anyhow!("purpose").into());
+    };
+    validate(&a, &p.credential, "webauthn.create")?;
+    let reg: RegisterPublicKeyCredential = serde_json::from_value(p.credential)?;
+    let key = a.wa.finish_passkey_registration(&reg, &state)?;
+    let cred: Credential = key.clone().into();
+    let mut tx = a.pool.begin_with("BEGIN IMMEDIATE").await?;
+    let r = enrollment(&mut tx, &b).await?;
+    let uid: &str = r.get("user_id");
+    if r.get::<bool, _>("admin") {
+        sqlx::query("UPDATE instance_state SET initialized=1 WHERE initialized=0 RETURNING id")
+            .fetch_one(&mut *tx)
+            .await?;
+    }
+    sqlx::query("INSERT INTO users(id,login,email,name,admin) VALUES(?,?,?,?,?)")
+        .bind(uid)
+        .bind(r.get::<&str, _>("login"))
+        .bind(r.get::<&str, _>("email"))
+        .bind(r.get::<&str, _>("name"))
+        .bind(r.get::<bool, _>("admin"))
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO passkeys(credential,user_id,data,counter) VALUES(?,?,?,?)")
+        .bind(cred.cred_id.as_slice())
+        .bind(uid)
+        .bind(serde_json::to_string(&key)?)
+        .bind(i64::from(cred.counter))
+        .execute(&mut *tx)
+        .await?;
+    revoke(&mut tx, &b).await?;
+    audit(&mut tx, uid, uid, "register", true, &b.rid).await?;
+    tx.commit().await?;
+    Ok(response(""))
+}
+async fn revoke(db: &mut SqliteConnection, b: &Browser) -> Result<()> {
+    sqlx::query("UPDATE sessions SET revoked=? WHERE hash=? AND revoked IS NULL")
+        .bind(now())
+        .bind(&b.sid)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+#[derive(Deserialize)]
+pub struct Start {
+    login: Option<String>,
+    flow: Option<String>,
+}
+pub async fn login(
+    State(a): State<App>,
+    Extension(b): Extension<Browser>,
+    Json(p): Json<Start>,
+) -> Reply {
+    let (opts, state) = a.wa.start_discoverable_authentication()?;
+    let mut v = serde_json::to_value(opts)?;
+    if let Some(name) = &p.login {
+        // Use the same challenge and descriptor shape for unknown and known logins.
+        let ids:Vec<Vec<u8>>=sqlx::query_scalar("SELECT credential FROM passkeys p JOIN users u ON u.id=p.user_id WHERE u.login=? AND u.active LIMIT 8").bind(name).fetch_all(&a.pool).await?;
+        let mut allow = vec![];
+        for i in 0..8 {
+            let fake = keys::mac(&a.root, &format!("fake:{i}:{name}"))?;
+            let bytes = ids.get(i).map_or(fake.as_slice(), Vec::as_slice);
+            allow.push(json!({"type":"public-key","id":B64.encode(bytes)}));
+        }
+        v["publicKey"]["allowCredentials"] = json!(allow);
+    }
+    save(
+        &a,
+        &b,
+        Ceremony::Login {
+            state,
+            login: p.login,
+            flow: p.flow,
+        },
+        v,
+    )
+}
+pub async fn authenticated(
+    State(a): State<App>,
+    Extension(b): Extension<Browser>,
+    Json(p): Json<Finish>,
+) -> Reply {
+    let Ceremony::Login { state, login, flow } = take(&a, &b, &p.id)? else {
+        return Err(anyhow::anyhow!("purpose").into());
+    };
+    validate(&a, &p.credential, "webauthn.get")?;
+    let assertion: PublicKeyCredential = serde_json::from_value(p.credential)?;
+    let id = assertion.get_credential_id();
+    let r=sqlx::query("SELECT p.data,p.user_id,u.login FROM passkeys p JOIN users u ON u.id=p.user_id WHERE credential=? AND u.active").bind(id).fetch_one(&a.pool).await?;
+    let uid: &str = r.get("user_id");
+    if let Some(name) = login {
+        if name != r.get::<&str, _>("login")
+            || assertion
+                .get_user_unique_id()
+                .is_some_and(|h| Uuid::from_slice(h).ok() != Uuid::parse_str(uid).ok())
+        {
+            return Err(anyhow::anyhow!("owner").into());
+        }
+    } else if a
+        .wa
+        .identify_discoverable_authentication(&assertion)?
+        .0
+        .to_string()
+        != uid
+    {
+        return Err(anyhow::anyhow!("owner").into());
+    }
+    let mut key: Passkey = serde_json::from_str(r.get("data"))?;
+    let result =
+        a.wa.finish_discoverable_authentication_v2(&assertion, state, &key)?;
+    key.update_credential(&result).context("credential")?;
+    let n = i64::from(result.counter());
+    let mut tx = a.pool.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query("UPDATE passkeys SET counter=?,data=?,last_used=? WHERE credential=? AND user_id=? AND (counter=0 OR counter<?) RETURNING user_id")
+ .bind(n).bind(serde_json::to_string(&key)?).bind(now()).bind(id).bind(uid).bind(n).fetch_one(&mut *tx).await?;
+    revoke(&mut tx, &b).await?;
+    let raw = random()?;
+    let sid = digest("session", &raw);
+    sqlx::query("INSERT INTO sessions(hash,user_id,method,generation,auth_time,touched,expires) SELECT ?,id,'passkey',generation,?,?,? FROM users WHERE id=? AND active RETURNING hash")
+ .bind(&sid).bind(now()).bind(now()).bind(now()+43200).bind(uid).fetch_one(&mut *tx).await?;
+    if let Some(flow) = flow {
+        sqlx::query("UPDATE auth_requests SET session=?,stage='authenticated' WHERE id=? AND binding=? AND stage='login' AND (session IS NULL OR session=?) AND expires>? RETURNING id").bind(sid).bind(flow).bind(&b.binding).bind(&b.sid).bind(now()).fetch_one(&mut *tx).await?;
+    }
+    audit(&mut tx, uid, uid, "login", true, &b.rid).await?;
+    tx.commit().await?;
+    Ok(response(&raw))
+}

@@ -1,3 +1,6 @@
+mod web;
+mod passkeys;
+mod oidc;
 mod cli;
 mod config;
 mod keys;
@@ -42,6 +45,8 @@ async fn main() -> Result<()> {
     let config = Config::load()?;
     let root = config.root()?;
     let db = config.db().await?;
+    let serve = matches!(args.cmd,cli::Command::Serve);
     cli::run(args, &db, &config, &root).await?;
+    if serve { web::serve(config,db,root).await?; }
     Ok(())
 }

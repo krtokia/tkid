@@ -1,0 +1,290 @@
+use super::*;
+use axum::{
+    Json, Router,
+    extract::{ConnectInfo, DefaultBodyLimit, Request, State},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    middleware::{self, Next},
+    response::{Html, IntoResponse, Response},
+    routing::{get, post},
+};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+use sqlx::sqlite::SqliteRow;
+use std::{
+    collections::HashMap,
+    net::{IpAddr, SocketAddr},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::sync::Semaphore;
+use webauthn_rs::prelude::{Url, Webauthn, WebauthnBuilder};
+pub type App = Arc<Server>;
+pub struct Server {
+    pub c: Config,
+    pub root: [u8; 32],
+    pub pool: SqlitePool,
+    pub wa: Webauthn,
+    pub pending: Mutex<HashMap<String, crate::passkeys::Pending>>,
+    failures: Mutex<HashMap<IpAddr, (i64, u32)>>,
+    slots: Semaphore,
+}
+#[derive(Clone)]
+pub struct Browser {
+    pub binding: String,
+    pub sid: String,
+    pub csrf: String,
+    pub rid: String,
+}
+pub struct Error(pub anyhow::Error);
+impl<E: Into<anyhow::Error>> From<E> for Error {
+    fn from(e: E) -> Self {
+        Self(e.into())
+    }
+}
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        let status = if self
+            .0
+            .downcast_ref::<sqlx::Error>()
+            .is_some_and(|e| !matches!(e, sqlx::Error::RowNotFound | sqlx::Error::Database(_)))
+        {
+            StatusCode::INTERNAL_SERVER_ERROR
+        } else {
+            StatusCode::BAD_REQUEST
+        };
+        (
+            status,
+            Json(
+                json!({"error":if status.is_server_error(){"server_error"}else{"invalid_request"}}),
+            ),
+        )
+            .into_response()
+    }
+}
+pub type Reply = Result<Response, Error>;
+pub fn one<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    let mut all = headers.get_all(name).iter();
+    let value = all.next()?.to_str().ok()?;
+    all.next().is_none().then_some(value)
+}
+fn cookie(h: &HeaderMap, key: &str) -> Option<String> {
+    let mut values = h
+        .get_all("cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|s| s.split(';'))
+        .filter_map(|s| s.trim().split_once('='))
+        .filter(|(k, _)| *k == key);
+    let (_, v) = values.next()?;
+    (values.next().is_none() && v.len() == 43 && B64.decode(v).is_ok()).then(|| v.into())
+}
+pub fn set_cookie(r: &mut Response, name: &str, value: &str) {
+    r.headers_mut().append(
+        header::SET_COOKIE,
+        format!("__Host-{name}={value}; Path=/; Secure; HttpOnly; SameSite=Lax")
+            .parse()
+            .unwrap(),
+    );
+}
+async fn protect(
+    State(a): State<App>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let rid = uuid::Uuid::new_v4().to_string();
+    let mut res = guard(a, peer.ip(), req, next, &rid)
+        .await
+        .unwrap_or_else(IntoResponse::into_response);
+    let h = res.headers_mut();
+    h.entry(header::CACHE_CONTROL)
+        .or_insert(HeaderValue::from_static("no-store"));
+    h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
+    h.insert(
+        "x-content-type-options",
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert("x-frame-options", HeaderValue::from_static("DENY"));
+    h.insert("content-security-policy",HeaderValue::from_static("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'"));
+    h.insert("x-request-id", rid.parse().unwrap());
+    res
+}
+async fn guard(a: App, peer: IpAddr, mut req: Request, next: Next, rid: &str) -> Reply {
+    let h = req.headers();
+    let ip = if a.c.trusted_proxies.is_empty() {
+        peer
+    } else {
+        if !a.c.trusted_proxies.contains(&peer) || h.contains_key("cf-worker") {
+            return Ok(StatusCode::FORBIDDEN.into_response());
+        }
+        let Some(ip) = one(h, "cf-connecting-ip").and_then(|s| s.parse().ok()) else {
+            return Ok(StatusCode::FORBIDDEN.into_response());
+        };
+        ip
+    };
+    let raw = cookie(h, "__Host-tkid-browser");
+    let fresh = raw.is_none();
+    let value = match raw {
+        Some(v) => v,
+        None => random()?,
+    };
+    let binding = digest("browser", &value);
+    let sid = digest("session", &cookie(h, "__Host-tkid").unwrap_or_default());
+    let csrf = B64.encode(keys::mac(&a.root, &format!("csrf:{binding}:{sid}"))?);
+    let path = req.uri().path().to_owned();
+    let browser = path == "/authorize" || path == "/api/v1/session";
+    if path.starts_with("/api/v1/")
+        && req.method() != Method::GET
+        && req.method() != Method::HEAD
+        && (fresh
+            || one(h, "origin") != Some(&a.c.issuer)
+            || !one(h, "x-csrf-token").is_some_and(|v| keys::equal(v, &csrf))
+            || one(h, "content-type").and_then(|v| v.split(';').next()) != Some("application/json"))
+    {
+        return Ok(StatusCode::FORBIDDEN.into_response());
+    }
+    let check = path.ends_with("/finish") || path == "/api/v1/enrollments/redeem";
+    let _permit = if check {
+        let mut failures = a.failures.lock().unwrap();
+        let t = now();
+        failures.retain(|_, (last, _)| t - *last < 900);
+        if let Some((last, n)) = failures.get(&ip) {
+            let wait = last + (1i64 << (*n - 1).min(9)).min(300) - t;
+            if wait > 0 {
+                return Ok((
+                    StatusCode::TOO_MANY_REQUESTS,
+                    [("retry-after", wait.to_string())],
+                )
+                    .into_response());
+            }
+        }
+        let Ok(p) = a.slots.try_acquire() else {
+            return Ok(StatusCode::SERVICE_UNAVAILABLE.into_response());
+        };
+        Some(p)
+    } else {
+        None
+    };
+    req.extensions_mut().insert(Browser {
+        binding,
+        sid,
+        csrf,
+        rid: rid.into(),
+    });
+    let mut res = next.run(req).await;
+    if check {
+        let success = res.status().is_success();
+        if !success {
+            let mut conn = a.pool.acquire().await?;
+            audit(
+                &mut conn,
+                "browser",
+                "",
+                if path.contains("/login/") {
+                    "login"
+                } else {
+                    "enrollment"
+                },
+                false,
+                rid,
+            )
+            .await?;
+        }
+        let mut m = a.failures.lock().unwrap();
+        if success {
+            m.remove(&ip);
+        } else if m.len() < 65536 || m.contains_key(&ip) {
+            let e = m.entry(ip).or_default();
+            *e = (now(), (e.1 + 1).min(10));
+        }
+    }
+    if browser && fresh {
+        set_cookie(&mut res, "tkid-browser", &value);
+    }
+    Ok(res)
+}
+pub async fn session(db: &mut SqliteConnection, b: &Browser) -> Result<Option<SqliteRow>> {
+    let t = now();
+    let user=sqlx::query("SELECT u.*,s.auth_time FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.hash=? AND s.revoked IS NULL AND s.expires>? AND s.touched>? AND s.generation=u.generation AND u.active").bind(&b.sid).bind(t).bind(t-1800).fetch_optional(&mut *db).await?;
+    if user.is_some() {
+        sqlx::query("UPDATE sessions SET touched=? WHERE hash=?")
+            .bind(t)
+            .bind(&b.sid)
+            .execute(db)
+            .await?;
+    }
+    Ok(user)
+}
+async fn info(State(a): State<App>, axum::Extension(b): axum::Extension<Browser>) -> Reply {
+    let mut db = a.pool.acquire().await?;
+    let user = session(&mut db, &b).await?;
+    Ok(Json(
+        json!({"issuer":a.c.issuer,"csrf":b.csrf,"login":user.map(|u|u.get::<String,_>("login"))}),
+    )
+    .into_response())
+}
+pub fn page() -> Html<&'static str> {
+    Html(include_str!("../ui/dist/index.html"))
+}
+pub async fn serve(c: Config, pool: SqlitePool, root: [u8; 32]) -> Result<()> {
+    use crate::{oidc as o, passkeys as p};
+    let u = Url::parse(&c.issuer)?;
+    let wa = WebauthnBuilder::new(u.domain().unwrap(), &u)?
+        .rp_name("tkid")
+        .timeout(Duration::from_secs(120))
+        .build()?;
+    let listener = tokio::net::TcpListener::bind(c.listen).await?;
+    let a = Arc::new(Server {
+        c,
+        pool,
+        root,
+        wa,
+        pending: Mutex::default(),
+        failures: Mutex::default(),
+        slots: Semaphore::new(16),
+    });
+    let app = Router::new()
+        .route("/", get(async { page() }))
+        .route("/enroll", get(async { page() }))
+        .route("/flow/{id}", get(async { page() }))
+        .route(
+            "/app.js",
+            get(async {
+                (
+                    [("content-type", "text/javascript")],
+                    include_str!("../ui/dist/app.js"),
+                )
+            }),
+        )
+        .route(
+            "/app.css",
+            get(async {
+                (
+                    [("content-type", "text/css")],
+                    include_str!("../ui/dist/app.css"),
+                )
+            }),
+        )
+        .route("/api/v1/session", get(info))
+        .route("/api/v1/enrollments/redeem", post(p::redeem))
+        .route("/api/v1/passkeys/register/options", post(p::register))
+        .route("/api/v1/passkeys/register/finish", post(p::registered))
+        .route("/api/v1/login/passkey/options", post(p::login))
+        .route("/api/v1/login/passkey/finish", post(p::authenticated))
+        .route("/.well-known/openid-configuration", get(o::discovery))
+        .route("/jwks", get(o::jwks))
+        .route("/authorize", get(o::authorize).post(o::authorize))
+        .route("/api/v1/flows/{id}", get(o::flow))
+        .route("/api/v1/flows/{id}/consent", post(o::consent))
+        .route("/continue/{id}", get(o::complete))
+        .route("/token", post(o::token))
+        .route("/userinfo", get(o::userinfo).post(o::userinfo))
+        .layer(DefaultBodyLimit::max(65536))
+        .layer(middleware::from_fn_with_state(a.clone(), protect))
+        .with_state(a);
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
+    Ok(())
+}
