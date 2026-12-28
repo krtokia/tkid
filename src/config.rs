@@ -22,6 +22,7 @@ pub struct Config {
     pub root_key_file: PathBuf,
     pub trusted_proxies: Vec<IpAddr>,
 }
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -33,6 +34,7 @@ impl Default for Config {
         }
     }
 }
+
 impl Config {
     pub fn load() -> Result<Self> {
         let mut c: Self = match fs::read_to_string("config.toml") {

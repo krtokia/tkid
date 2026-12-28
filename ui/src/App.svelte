@@ -2,21 +2,35 @@
   import { onMount } from 'svelte'
   import { interact } from './webauthn.js'
 
-  let session = $state({}), flow = $state({}), stage = $state('loading')
-  let token = $state(''), login = $state(''), error = $state(''), busy = $state(false), named = $state(false)
+  let session = $state({}),
+    flow = $state({}),
+    stage = $state('loading')
+  let token = $state(''),
+    login = $state(''),
+    error = $state(''),
+    busy = $state(false),
+    named = $state(false)
   let controller
   const path = location.pathname
   const id = path.startsWith('/flow/') ? path.split('/')[2] : null
 
   async function api(url, data) {
-    const res = await fetch('/api/v1/' + url, data === undefined ? {} : {
-      method: 'POST',
-      headers: {'Content-Type':'application/json', 'X-CSRF-Token':session.csrf},
-      body: JSON.stringify(data)
-    })
-    if (!res.ok) throw new Error(res.status === 429
-      ? (res.headers.get('Retry-After') || '120') + '초 후에 다시 시도해 주세요.'
-      : '요청을 확인할 수 없습니다. 다시 시도해 주세요.')
+    const res = await fetch(
+      '/api/v1/' + url,
+      data === undefined
+        ? {}
+        : {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrf },
+            body: JSON.stringify(data),
+          },
+    )
+    if (!res.ok)
+      throw new Error(
+        res.status === 429
+          ? (res.headers.get('Retry-After') || '120') + '초 후에 다시 시도해 주세요.'
+          : '요청을 확인할 수 없습니다. 다시 시도해 주세요.',
+      )
     return res.json()
   }
   async function start() {
@@ -29,13 +43,26 @@
       } else if (path === '/enroll') stage = 'enroll'
       else if (path === '/') stage = 'login'
       else stage = 'error'
-      if (stage === 'login' && await window.PublicKeyCredential?.isConditionalMediationAvailable?.().catch(() => false) && !busy) {
+      if (
+        stage === 'login' &&
+        (await window.PublicKeyCredential?.isConditionalMediationAvailable?.().catch(
+          () => false,
+        )) &&
+        !busy
+      ) {
         authenticate(true)
       }
-    } catch { stage = 'error' }
+    } catch {
+      stage = 'error'
+    }
   }
-  onMount(() => { start(); return () => controller?.abort() })
-  function proceed() { location.replace('/continue/' + id) }
+  onMount(() => {
+    start()
+    return () => controller?.abort()
+  })
+  function proceed() {
+    location.replace('/continue/' + id)
+  }
 
   async function authenticate(conditional = false, useLogin = false) {
     controller?.abort()
@@ -43,46 +70,75 @@
     const signal = controller.signal
     const create = stage === 'register'
     const endpoint = create ? 'passkeys/register/' : 'login/passkey/'
-    if (!conditional) { busy = true; error = '' }
+    if (!conditional) {
+      busy = true
+      error = ''
+    }
     try {
-      const options = await api(endpoint + 'options', {flow:id, login:useLogin ? login : null})
+      const options = await api(endpoint + 'options', { flow: id, login: useLogin ? login : null })
       if (signal.aborted) return
       const result = await interact(options, create, conditional, signal)
       if (signal.aborted) return
       busy = true
       await api(endpoint + 'finish', result)
-      if (create) { location.replace('/'); return }
+      if (create) {
+        location.replace('/')
+        return
+      }
       if (id) return proceed()
       stage = 'done'
     } catch (e) {
-      if (!conditional && !signal.aborted) error = e.name === 'Error' ? e.message : '패스키를 사용할 수 없거나 인증이 취소되었습니다.'
-    } finally { if (!signal.aborted) busy = false }
+      if (!conditional && !signal.aborted)
+        error = e.name === 'Error' ? e.message : '패스키를 사용할 수 없거나 인증이 취소되었습니다.'
+    } finally {
+      if (!signal.aborted) busy = false
+    }
   }
   async function redeem() {
     busy = true
     error = ''
     try {
-      await api('enrollments/redeem', {token:token.trim()})
+      await api('enrollments/redeem', { token: token.trim() })
       token = ''
       session = await api('session')
       stage = 'register'
-    } catch (e) { error = e.message }
-    finally { busy = false }
+    } catch (e) {
+      error = e.message
+    } finally {
+      busy = false
+    }
   }
   async function decide(allow) {
     busy = true
-    try { await api('flows/' + id + '/consent', {allow}); proceed() }
-    catch (e) { error = e.message; busy = false }
+    try {
+      await api('flows/' + id + '/consent', { allow })
+      proceed()
+    } catch (e) {
+      error = e.message
+      busy = false
+    }
   }
-  const labels = {openid:'계정 식별자', email:'이메일 주소와 확인 여부', profile:'이름과 로그인명'}
+  const labels = {
+    openid: '계정 식별자',
+    email: '이메일 주소와 확인 여부',
+    profile: '이름과 로그인명',
+  }
 </script>
 
 <div class="panel">
   <header>
-    <div class="brand"><svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-      <rect width="28" height="28" rx="8" fill="currentColor"/>
-      <path d="M8 14h12m-6-6v12m-5-2 5 4 5-4" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-    </svg>tkid</div>
+    <div class="brand">
+      <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+        <rect width="28" height="28" rx="8" fill="currentColor" />
+        <path
+          d="M8 14h12m-6-6v12m-5-2 5 4 5-4"
+          stroke="white"
+          stroke-width="2.4"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </svg>tkid
+    </div>
     <span>{session.issuer || location.origin}</span>
   </header>
   {#if flow.app}
@@ -95,10 +151,19 @@
       <h1>패스키로 로그인</h1>
       <p>기기에서 계정을 선택하고 잠금을 해제하세요.</p>
       <button disabled={busy} onclick={() => authenticate()}>패스키 사용</button>
-      <button class="text" aria-expanded={named} onclick={() => named = !named}>로그인명으로 찾기</button>
+      <button class="text" aria-expanded={named} onclick={() => (named = !named)}>
+        로그인명으로 찾기
+      </button>
       {#if named}
-        <form onsubmit={e => {e.preventDefault(); authenticate(false, true)}}>
-          <label>로그인명<input required bind:value={login} autocomplete="username webauthn" /></label>
+        <form
+          onsubmit={(e) => {
+            e.preventDefault()
+            authenticate(false, true)
+          }}
+        >
+          <label>
+            로그인명<input required bind:value={login} autocomplete="username webauthn" />
+          </label>
           <button disabled={busy} class="secondary">이 계정으로 인증</button>
         </form>
       {/if}
@@ -106,8 +171,15 @@
     {:else if stage === 'enroll'}
       <h1>계정 등록</h1>
       <p>관리자가 전달한 일회용 등록 토큰을 입력하세요.</p>
-      <form onsubmit={e => {e.preventDefault(); redeem()}}>
-        <label>등록 토큰<input required type="password" bind:value={token} autocomplete="off" /></label>
+      <form
+        onsubmit={(e) => {
+          e.preventDefault()
+          redeem()
+        }}
+      >
+        <label>
+          등록 토큰<input required type="password" bind:value={token} autocomplete="off" />
+        </label>
         <button disabled={busy}>계속</button>
       </form>
     {:else if stage === 'register'}
@@ -117,13 +189,16 @@
     {:else if stage === 'consent'}
       <h1>계정 정보 공유</h1>
       <p><strong>{flow.login}</strong> 계정의 다음 정보를 앱에 제공해도 될까요?</p>
-      <ul>{#each flow.scopes.split(' ') as scope}<li>{labels[scope]}</li>{/each}</ul>
+      <ul>
+        {#each flow.scopes.split(' ') as scope}<li>{labels[scope]}</li>{/each}
+      </ul>
       <div class="actions">
         <button class="secondary" disabled={busy} onclick={() => decide(false)}>거절</button>
         <button disabled={busy} onclick={() => decide(true)}>허용</button>
       </div>
     {:else if stage === 'done'}
-      <h1>로그인 완료</h1><p>이 창을 닫아도 됩니다.</p>
+      <h1>로그인 완료</h1>
+      <p>이 창을 닫아도 됩니다.</p>
     {:else}
       <h1>요청을 처리할 수 없습니다</h1>
       <p>요청이 잘못되었거나 만료되었습니다. 사용하던 앱에서 다시 시작하세요.</p>

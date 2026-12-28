@@ -17,6 +17,7 @@ fn now() -> i64 {
         .unwrap()
         .as_secs() as i64
 }
+
 async fn audit(
     db: &mut SqliteConnection,
     actor: &str,
@@ -38,6 +39,7 @@ async fn audit(
     .await?;
     Ok(())
 }
+
 #[tokio::main]
 async fn main() -> Result<()> {
     use clap::Parser;

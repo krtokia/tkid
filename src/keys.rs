@@ -15,12 +15,15 @@ pub fn random() -> Result<String> {
     rand_bytes(&mut b)?;
     Ok(B64.encode(b))
 }
+
 pub fn digest(kind: &str, value: &str) -> String {
     B64.encode(openssl::sha::sha256(format!("{kind}\0{value}").as_bytes()))
 }
+
 pub fn equal(a: &str, b: &str) -> bool {
     a.len() == b.len() && openssl::memcmp::eq(a.as_bytes(), b.as_bytes())
 }
+
 pub fn mac(root: &[u8], s: &str) -> Result<[u8; 32]> {
     let key = PKey::hmac(root)?;
     let mut m = Signer::new(MessageDigest::sha256(), &key)?;
@@ -28,6 +31,7 @@ pub fn mac(root: &[u8], s: &str) -> Result<[u8; 32]> {
     m.sign_oneshot(&mut out, s.as_bytes())?;
     Ok(out)
 }
+
 pub async fn publish(
     db: &mut SqliteConnection,
     c: &Config,
@@ -58,16 +62,20 @@ pub async fn publish(
         f.write_all(part)?;
     }
     f.sync_all()?;
-    sqlx::query("INSERT INTO signing_keys(kid,jwk,file,published,activated) VALUES(?,?,?,?,?)")
-        .bind(&kid)
-        .bind(jwk.to_string())
-        .bind(file)
-        .bind(now())
-        .bind(activate.then(now))
-        .execute(db)
-        .await?;
+    sqlx::query(
+        "INSERT INTO signing_keys(kid,jwk,file,published,activated)
+         VALUES(?,?,?,?,?)",
+    )
+    .bind(&kid)
+    .bind(jwk.to_string())
+    .bind(file)
+    .bind(now())
+    .bind(activate.then(now))
+    .execute(db)
+    .await?;
     Ok(kid)
 }
+
 pub fn read(c: &Config, root: &[u8], kid: &str) -> Result<PKey<Private>> {
     uuid::Uuid::parse_str(kid)?;
     let b = fs::read(c.data_dir.join(format!("{kid}.enc")))?;
@@ -82,6 +90,7 @@ pub fn read(c: &Config, root: &[u8], kid: &str) -> Result<PKey<Private>> {
     )?;
     Ok(PKey::from_rsa(Rsa::private_key_from_der(&der)?)?)
 }
+
 pub async fn active(db: &mut SqliteConnection) -> Result<String> {
     Ok(sqlx::query_scalar(
         "SELECT kid FROM signing_keys WHERE activated IS NOT NULL AND retired IS NULL",
@@ -89,6 +98,7 @@ pub async fn active(db: &mut SqliteConnection) -> Result<String> {
     .fetch_one(db)
     .await?)
 }
+
 pub fn sign(c: &Config, root: &[u8], kid: &str, claims: &Value) -> Result<String> {
     let header = json!({"typ":"JWT","alg":"RS256","kid":kid});
     let input = format!(
@@ -101,6 +111,7 @@ pub fn sign(c: &Config, root: &[u8], kid: &str, claims: &Value) -> Result<String
     let sig = signer.sign_oneshot_to_vec(input.as_bytes())?;
     Ok(format!("{input}.{}", B64.encode(sig)))
 }
+
 pub async fn hint(db: &mut SqliteConnection, c: &Config, token: &str, aud: &str) -> Result<String> {
     let (data, sig) = token.rsplit_once('.').context("hint")?;
     let (head, body) = data.split_once('.').context("hint")?;

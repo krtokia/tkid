@@ -5,6 +5,6 @@ export default defineConfig({
   plugins: [svelte()],
   build: {
     modulePreload: false,
-    rollupOptions: {output: {entryFileNames: 'app.js', assetFileNames: 'app.[ext]'}}
-  }
+    rollupOptions: { output: { entryFileNames: 'app.js', assetFileNames: 'app.[ext]' } },
+  },
 })

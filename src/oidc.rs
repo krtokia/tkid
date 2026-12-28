@@ -17,11 +17,27 @@ use url::{Url, form_urlencoded};
 
 pub async fn discovery(State(a): State<App>) -> Json<Value> {
     let i = &a.c.issuer;
-    Json(
-        json!({"issuer":i,"authorization_endpoint":format!("{i}/authorize"),"token_endpoint":format!("{i}/token"),"userinfo_endpoint":format!("{i}/userinfo"),"jwks_uri":format!("{i}/jwks"),
- "response_types_supported":["code"],"response_modes_supported":["query"],"grant_types_supported":["authorization_code"],"subject_types_supported":["public"],"id_token_signing_alg_values_supported":["RS256"],"token_endpoint_auth_methods_supported":["client_secret_basic","client_secret_post"],"scopes_supported":["openid","email","profile"],"claims_supported":["sub","iss","aud","iat","exp","nonce","auth_time","name","preferred_username","email","email_verified"],"code_challenge_methods_supported":["S256"],"request_parameter_supported":false,"request_uri_parameter_supported":false,"claims_parameter_supported":false}),
-    )
+    Json(json!({
+        "issuer": i,
+        "authorization_endpoint": format!("{i}/authorize"),
+        "token_endpoint": format!("{i}/token"),
+        "userinfo_endpoint": format!("{i}/userinfo"),
+        "jwks_uri": format!("{i}/jwks"),
+        "response_types_supported": ["code"],
+        "response_modes_supported": ["query"],
+        "grant_types_supported": ["authorization_code"],
+        "subject_types_supported": ["public"],
+        "id_token_signing_alg_values_supported": ["RS256"],
+        "token_endpoint_auth_methods_supported": ["client_secret_basic","client_secret_post"],
+        "scopes_supported": ["openid","email","profile"],
+        "claims_supported": ["sub","iss","aud","iat","exp","nonce","auth_time","name","preferred_username","email","email_verified"],
+        "code_challenge_methods_supported": ["S256"],
+        "request_parameter_supported": false,
+        "request_uri_parameter_supported": false,
+        "claims_parameter_supported": false
+    }))
 }
+
 pub async fn jwks(State(a): State<App>) -> Reply {
     let rows: Vec<String> =
         sqlx::query_scalar("SELECT jwk FROM signing_keys WHERE removed IS NULL")
@@ -37,6 +53,7 @@ pub async fn jwks(State(a): State<App>) -> Reply {
     )
         .into_response())
 }
+
 type Params = HashMap<String, String>;
 fn parse(raw: &[u8]) -> Result<Params> {
     ensure!(raw.len() <= 16384);
@@ -58,19 +75,24 @@ fn parse(raw: &[u8]) -> Result<Params> {
     }
     Ok(out)
 }
+
 fn get<'a>(p: &'a Params, k: &str) -> &'a str {
     p.get(k).map_or("", String::as_str)
 }
+
 fn form(h: &HeaderMap) -> bool {
     one(h, "content-type").and_then(|v| v.split(';').next())
         == Some("application/x-www-form-urlencoded")
 }
+
 fn has(s: &str, part: &str) -> bool {
     s.split(' ').any(|v| v == part)
 }
+
 fn subset(s: &str, allowed: &str) -> bool {
     s.split(' ').all(|v| !v.is_empty() && has(allowed, v))
 }
+
 fn callback(uri: &str, state: Option<&str>, k: &str, v: &str) -> Response {
     let mut query = form_urlencoded::Serializer::new(String::new());
     query.append_pair(k, v);
@@ -80,9 +102,11 @@ fn callback(uri: &str, state: Option<&str>, k: &str, v: &str) -> Response {
     let sep = if uri.contains('?') { '&' } else { '?' };
     Redirect::to(&format!("{uri}{sep}{}", query.finish())).into_response()
 }
+
 fn local_error() -> Response {
     (StatusCode::BAD_REQUEST, page()).into_response()
 }
+
 fn validate(p: &Params, allowed: &str) -> Result<Option<i64>, &'static str> {
     if get(p, "response_type") != "code" {
         return Err("unsupported_response_type");
@@ -121,6 +145,7 @@ fn validate(p: &Params, allowed: &str) -> Result<Option<i64>, &'static str> {
         })
         .transpose()
 }
+
 pub async fn authorize(
     State(a): State<App>,
     Extension(b): Extension<Browser>,
@@ -143,7 +168,19 @@ pub async fn authorize(
     let uri = get(&p, "redirect_uri");
     let state = p.get("state").map(String::as_str);
     let mut tx = a.pool.begin_with("BEGIN IMMEDIATE").await?;
-    let Some(client)=sqlx::query("SELECT c.* FROM clients c JOIN client_redirects r ON r.client_id=c.id WHERE c.id=? AND c.active AND r.uri=?").bind(id).bind(uri).fetch_optional(&mut *tx).await? else{return Ok(local_error())};
+    let Some(client) = sqlx::query(
+        "SELECT c.*
+         FROM clients c
+         JOIN client_redirects r ON r.client_id=c.id
+         WHERE c.id=? AND c.active AND r.uri=?",
+    )
+    .bind(id)
+    .bind(uri)
+    .fetch_optional(&mut *tx)
+    .await?
+    else {
+        return Ok(local_error());
+    };
     let error = |e: &str| callback(uri, state, "error", e);
     let age = match validate(&p, client.get("scopes")) {
         Ok(v) => v,
@@ -176,8 +213,28 @@ pub async fn authorize(
     }
     let login = need_login || mismatch;
     let flow = random()?;
-    sqlx::query("INSERT INTO auth_requests(id,binding,session,client_id,policy,uri,scopes,state,nonce,challenge,prompt,max_age,hint_sub,stage,expires) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
- .bind(&flow).bind(&b.binding).bind(current.as_ref().map(|_|&b.sid)).bind(id).bind(client.get::<i64,_>("policy")).bind(uri).bind(get(&p,"scope")).bind(state).bind(p.get("nonce")).bind(get(&p,"code_challenge")).bind(prompt).bind(age).bind(hint).bind(if login{"login"}else{"authenticated"}).bind(now()+300).execute(&mut *tx).await?;
+    sqlx::query(
+        "INSERT INTO auth_requests(id,binding,session,client_id,policy,uri,scopes,state,
+         nonce,challenge,prompt,max_age,hint_sub,stage,expires)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    )
+    .bind(&flow)
+    .bind(&b.binding)
+    .bind(current.as_ref().map(|_| &b.sid))
+    .bind(id)
+    .bind(client.get::<i64, _>("policy"))
+    .bind(uri)
+    .bind(get(&p, "scope"))
+    .bind(state)
+    .bind(p.get("nonce"))
+    .bind(get(&p, "code_challenge"))
+    .bind(prompt)
+    .bind(age)
+    .bind(hint)
+    .bind(if login { "login" } else { "authenticated" })
+    .bind(now() + 300)
+    .execute(&mut *tx)
+    .await?;
     let res = if login {
         Redirect::to(&format!("/flow/{flow}")).into_response()
     } else {
@@ -186,10 +243,23 @@ pub async fn authorize(
     tx.commit().await?;
     Ok(res)
 }
+
 async fn request(db: &mut SqliteConnection, b: &Browser, id: &str) -> Result<SqliteRow> {
-    Ok(sqlx::query("SELECT f.*,c.name AS app,c.skip_consent,c.require_verified FROM auth_requests f JOIN clients c ON c.id=f.client_id AND c.policy=f.policy AND c.active WHERE f.id=? AND f.binding=? AND (f.session IS NULL OR f.session=?) AND f.expires>?")
- .bind(id).bind(&b.binding).bind(&b.sid).bind(now()).fetch_one(db).await?)
+    Ok(sqlx::query(
+        "SELECT f.*,c.name AS app,c.skip_consent,c.require_verified
+         FROM auth_requests f
+         JOIN clients c ON c.id=f.client_id AND c.policy=f.policy AND c.active
+         WHERE f.id=? AND f.binding=? AND (f.session IS NULL OR f.session=?) AND
+         f.expires>?",
+    )
+    .bind(id)
+    .bind(&b.binding)
+    .bind(&b.sid)
+    .bind(now())
+    .fetch_one(db)
+    .await?)
 }
+
 pub async fn flow(
     State(a): State<App>,
     Extension(b): Extension<Browser>,
@@ -198,12 +268,21 @@ pub async fn flow(
     let mut db = a.pool.acquire().await?;
     let r = request(&mut db, &b, &id).await?;
     let u = session(&mut db, &b).await?;
-    Ok(Json(json!({"app":r.get::<&str,_>("app"),"host":Url::parse(r.get("uri"))?.host_str(),"scopes":r.get::<&str,_>("scopes"),"stage":r.get::<&str,_>("stage"),"login":u.map(|u|u.get::<String,_>("login"))})).into_response())
+    Ok(Json(json!({
+        "app": r.get::<&str,_>("app"),
+        "host": Url::parse(r.get("uri"))?.host_str(),
+        "scopes": r.get::<&str,_>("scopes"),
+        "stage": r.get::<&str,_>("stage"),
+        "login": u.map(|u|u.get::<String,_>("login"))
+    }))
+    .into_response())
 }
+
 #[derive(Deserialize)]
 pub struct Decision {
     allow: bool,
 }
+
 pub async fn consent(
     State(a): State<App>,
     Extension(b): Extension<Browser>,
@@ -215,14 +294,35 @@ pub async fn consent(
     let u = session(&mut tx, &b).await?.context("session")?;
     let uid: &str = u.get("id");
     let client: &str = r.get("client_id");
-    sqlx::query("UPDATE auth_requests SET stage=? WHERE id=? AND stage='consent' AND session=? RETURNING id").bind(if choice.allow{"allowed"}else{"denied"}).bind(&id).bind(&b.sid).fetch_one(&mut *tx).await?;
+    sqlx::query(
+        "UPDATE auth_requests
+         SET stage=?
+         WHERE id=? AND stage='consent' AND session=?
+         RETURNING id",
+    )
+    .bind(if choice.allow { "allowed" } else { "denied" })
+    .bind(&id)
+    .bind(&b.sid)
+    .fetch_one(&mut *tx)
+    .await?;
     if choice.allow {
-        sqlx::query("INSERT OR REPLACE INTO consents(user_id,client_id,scopes,policy,granted) VALUES(?,?,?,?,?)").bind(uid).bind(client).bind(r.get::<&str,_>("scopes")).bind(r.get::<i64,_>("policy")).bind(now()).execute(&mut *tx).await?;
+        sqlx::query(
+            "INSERT OR REPLACE INTO consents(user_id,client_id,scopes,policy,granted)
+             VALUES(?,?,?,?,?)",
+        )
+        .bind(uid)
+        .bind(client)
+        .bind(r.get::<&str, _>("scopes"))
+        .bind(r.get::<i64, _>("policy"))
+        .bind(now())
+        .execute(&mut *tx)
+        .await?;
     }
     audit(&mut tx, uid, client, "consent", choice.allow, &b.rid).await?;
     tx.commit().await?;
     Ok(Json(json!({"ok":true})).into_response())
 }
+
 pub async fn complete(
     State(a): State<App>,
     Extension(b): Extension<Browser>,
@@ -233,6 +333,7 @@ pub async fn complete(
     tx.commit().await?;
     Ok(res)
 }
+
 async fn advance(db: &mut SqliteConnection, b: &Browser, id: &str) -> Result<Response> {
     let r = request(db, b, id).await?;
     let stage: &str = r.get("stage");
@@ -251,7 +352,16 @@ async fn advance(db: &mut SqliteConnection, b: &Browser, id: &str) -> Result<Res
             .is_some_and(|s| s != uid)
         || (r.get::<bool, _>("require_verified")
             && u.get::<Option<i64>, _>("verified_at").is_none());
-    let previous:Option<String>=sqlx::query_scalar("SELECT scopes FROM consents WHERE user_id=? AND client_id=? AND policy=? AND revoked IS NULL").bind(uid).bind(client).bind(policy).fetch_optional(&mut *db).await?;
+    let previous: Option<String> = sqlx::query_scalar(
+        "SELECT scopes
+         FROM consents
+         WHERE user_id=? AND client_id=? AND policy=? AND revoked IS NULL",
+    )
+    .bind(uid)
+    .bind(client)
+    .bind(policy)
+    .fetch_optional(&mut *db)
+    .await?;
     let need = stage != "allowed"
         && (has(prompt, "consent")
             || (!r.get::<bool, _>("skip_consent") && !previous.is_some_and(|s| subset(scope, &s))));
@@ -281,10 +391,28 @@ async fn advance(db: &mut SqliteConnection, b: &Browser, id: &str) -> Result<Res
         ));
     }
     let code = random()?;
-    sqlx::query("INSERT INTO authorization_codes(hash,request_id,user_id,session,client_id,policy,uri,scopes,challenge,nonce,auth_time,expires) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
- .bind(digest("code",&code)).bind(id).bind(uid).bind(&b.sid).bind(client).bind(policy).bind(uri).bind(scope).bind(r.get::<&str,_>("challenge")).bind(r.get::<Option<&str>,_>("nonce")).bind(u.get::<i64,_>("auth_time")).bind(now()+60).execute(db).await?;
+    sqlx::query(
+        "INSERT INTO authorization_codes(hash,request_id,user_id,session,client_id,policy,
+         uri,scopes,challenge,nonce,auth_time,expires)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+    )
+    .bind(digest("code", &code))
+    .bind(id)
+    .bind(uid)
+    .bind(&b.sid)
+    .bind(client)
+    .bind(policy)
+    .bind(uri)
+    .bind(scope)
+    .bind(r.get::<&str, _>("challenge"))
+    .bind(r.get::<Option<&str>, _>("nonce"))
+    .bind(u.get::<i64, _>("auth_time"))
+    .bind(now() + 60)
+    .execute(db)
+    .await?;
     Ok(callback(uri, state, "code", &code))
 }
+
 fn oauth_error(e: &str) -> Response {
     let j = Json(json!({"error":e}));
     match e {
@@ -303,6 +431,7 @@ fn oauth_error(e: &str) -> Response {
         _ => (StatusCode::BAD_REQUEST, j).into_response(),
     }
 }
+
 fn client_auth(h: &HeaderMap, p: &Params) -> Option<(String, String, &'static str)> {
     if p.contains_key("client_assertion") || p.contains_key("client_assertion_type") {
         return None;
@@ -331,6 +460,7 @@ fn client_auth(h: &HeaderMap, p: &Params) -> Option<(String, String, &'static st
         ))
     }
 }
+
 fn pkce(verifier: &str, challenge: &str) -> bool {
     (43..=128).contains(&verifier.len())
         && verifier
@@ -341,6 +471,7 @@ fn pkce(verifier: &str, challenge: &str) -> bool {
             challenge,
         )
 }
+
 fn claims(r: &SqliteRow) -> Value {
     let scopes: &str = r.get("scopes");
     let mut v = json!({"sub":r.get::<&str,_>("user_id")});
@@ -354,6 +485,7 @@ fn claims(r: &SqliteRow) -> Value {
     }
     v
 }
+
 pub async fn token(
     State(a): State<App>,
     Extension(b): Extension<Browser>,
@@ -386,8 +518,24 @@ pub async fn token(
         return Ok(oauth_error("unsupported_grant_type"));
     }
     let hash = digest("code", get(&p, "code"));
-    let Some(row)=sqlx::query("SELECT c.*,u.login,u.name,u.email,u.verified_at FROM authorization_codes c JOIN sessions s ON c.session=s.hash JOIN users u ON u.id=c.user_id AND s.user_id=u.id WHERE c.hash=? AND c.client_id=? AND c.policy=? AND s.revoked IS NULL AND s.expires>? AND s.touched>? AND u.active AND u.generation=s.generation")
- .bind(&hash).bind(&id).bind(client.get::<i64,_>("policy")).bind(now()).bind(now()-1800).fetch_optional(&mut *tx).await? else{return Ok(oauth_error("invalid_grant"))};
+    let Some(row) = sqlx::query(
+        "SELECT c.*,u.login,u.name,u.email,u.verified_at
+         FROM authorization_codes c
+         JOIN sessions s ON c.session=s.hash
+         JOIN users u ON u.id=c.user_id AND s.user_id=u.id
+         WHERE c.hash=? AND c.client_id=? AND c.policy=? AND s.revoked IS NULL AND
+         s.expires>? AND s.touched>? AND u.active AND u.generation=s.generation",
+    )
+    .bind(&hash)
+    .bind(&id)
+    .bind(client.get::<i64, _>("policy"))
+    .bind(now())
+    .bind(now() - 1800)
+    .fetch_optional(&mut *tx)
+    .await?
+    else {
+        return Ok(oauth_error("invalid_grant"));
+    };
     if row.get::<Option<i64>, _>("exchanged").is_some() {
         sqlx::query("UPDATE access_tokens SET revoked=? WHERE code=? AND revoked IS NULL")
             .bind(now())
@@ -428,11 +576,36 @@ pub async fn token(
     let kid = keys::active(&mut tx).await?;
     let id_token = keys::sign(&a.c, &a.root, &kid, &jwt)?;
     let access = random()?;
-    sqlx::query("UPDATE authorization_codes SET exchanged=? WHERE hash=? AND exchanged IS NULL AND expires>? RETURNING hash").bind(t).bind(&hash).bind(now()).fetch_one(&mut *tx).await?;
-    sqlx::query("INSERT INTO access_tokens(hash,code,session,user_id,client_id,scopes,policy,expires) VALUES(?,?,?,?,?,?,?,?)").bind(digest("access",&access)).bind(hash).bind(row.get::<&str,_>("session")).bind(row.get::<&str,_>("user_id")).bind(&id).bind(scope).bind(row.get::<i64,_>("policy")).bind(t+600).execute(&mut *tx).await?;
+    sqlx::query(
+        "UPDATE authorization_codes
+         SET exchanged=?
+         WHERE hash=? AND exchanged IS NULL AND expires>?
+         RETURNING hash",
+    )
+    .bind(t)
+    .bind(&hash)
+    .bind(now())
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO access_tokens(hash,code,session,user_id,client_id,scopes,policy,
+         expires)
+         VALUES(?,?,?,?,?,?,?,?)",
+    )
+    .bind(digest("access", &access))
+    .bind(hash)
+    .bind(row.get::<&str, _>("session"))
+    .bind(row.get::<&str, _>("user_id"))
+    .bind(&id)
+    .bind(scope)
+    .bind(row.get::<i64, _>("policy"))
+    .bind(t + 600)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(Json(json!({"access_token":access,"id_token":id_token,"token_type":"Bearer","expires_in":600,"scope":scope})).into_response())
 }
+
 pub async fn userinfo(
     State(a): State<App>,
     RawQuery(q): RawQuery,
@@ -445,8 +618,22 @@ pub async fn userinfo(
     if !scheme.eq_ignore_ascii_case("bearer") || q.is_some() || !body.is_empty() {
         return Ok(oauth_error("invalid_token"));
     }
-    let row=sqlx::query("SELECT t.user_id,t.scopes,u.name,u.login,u.email,u.verified_at FROM access_tokens t JOIN clients c ON t.client_id=c.id AND c.policy=t.policy AND c.active JOIN sessions s ON s.hash=t.session AND s.user_id=t.user_id JOIN users u ON u.id=t.user_id AND u.generation=s.generation AND u.active WHERE t.hash=? AND t.revoked IS NULL AND t.expires>? AND s.expires>? AND s.touched>? AND s.revoked IS NULL AND (NOT c.require_verified OR u.verified_at IS NOT NULL)")
- .bind(digest("access",token)).bind(now()).bind(now()).bind(now()-1800).fetch_optional(&a.pool).await?;
+    let row = sqlx::query(
+        "SELECT t.user_id,t.scopes,u.name,u.login,u.email,u.verified_at
+         FROM access_tokens t
+         JOIN clients c ON t.client_id=c.id AND c.policy=t.policy AND c.active
+         JOIN sessions s ON s.hash=t.session AND s.user_id=t.user_id
+         JOIN users u ON u.id=t.user_id AND u.generation=s.generation AND u.active
+         WHERE t.hash=? AND t.revoked IS NULL AND t.expires>? AND s.expires>? AND
+         s.touched>? AND s.revoked IS NULL AND (NOT c.require_verified OR u.verified_at IS
+         NOT NULL)",
+    )
+    .bind(digest("access", token))
+    .bind(now())
+    .bind(now())
+    .bind(now() - 1800)
+    .fetch_optional(&a.pool)
+    .await?;
     Ok(match row {
         Some(r) => Json(claims(&r)).into_response(),
         None => oauth_error("invalid_token"),

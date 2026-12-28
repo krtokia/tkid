@@ -27,6 +27,7 @@ pub struct Server {
     failures: Mutex<HashMap<IpAddr, (Instant, u32)>>,
     slots: Semaphore,
 }
+
 #[derive(Clone)]
 pub struct Browser {
     pub binding: String,
@@ -34,12 +35,14 @@ pub struct Browser {
     pub csrf: String,
     pub rid: String,
 }
+
 pub struct Error(pub anyhow::Error);
 impl<E: Into<anyhow::Error>> From<E> for Error {
     fn from(e: E) -> Self {
         Self(e.into())
     }
 }
+
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let status = if self
@@ -60,12 +63,14 @@ impl IntoResponse for Error {
             .into_response()
     }
 }
+
 pub type Reply = Result<Response, Error>;
 pub fn one<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     let mut all = headers.get_all(name).iter();
     let value = all.next()?.to_str().ok()?;
     all.next().is_none().then_some(value)
 }
+
 fn cookie(h: &HeaderMap, key: &str) -> Option<String> {
     let mut values = h
         .get_all("cookie")
@@ -77,6 +82,7 @@ fn cookie(h: &HeaderMap, key: &str) -> Option<String> {
     let (_, v) = values.next()?;
     (values.next().is_none() && v.len() == 43 && B64.decode(v).is_ok()).then(|| v.into())
 }
+
 pub fn set_cookie(r: &mut Response, name: &str, value: &str) {
     r.headers_mut().append(
         header::SET_COOKIE,
@@ -85,6 +91,7 @@ pub fn set_cookie(r: &mut Response, name: &str, value: &str) {
             .unwrap(),
     );
 }
+
 async fn protect(
     State(a): State<App>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -108,9 +115,11 @@ async fn protect(
     h.insert("x-request-id", rid.parse().unwrap());
     res
 }
+
 fn backoff(attempts: u32) -> u64 {
     (1u64 << attempts.saturating_sub(1).min(9)).min(300)
 }
+
 async fn guard(a: App, peer: IpAddr, mut req: Request, next: Next, rid: &str) -> Reply {
     let h = req.headers();
     let ip = if a.c.trusted_proxies.is_empty() {
@@ -213,9 +222,21 @@ async fn guard(a: App, peer: IpAddr, mut req: Request, next: Next, rid: &str) ->
     }
     Ok(res)
 }
+
 pub async fn session(db: &mut SqliteConnection, b: &Browser) -> Result<Option<SqliteRow>> {
     let t = now();
-    let user=sqlx::query("SELECT u.*,s.auth_time FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.hash=? AND s.revoked IS NULL AND s.expires>? AND s.touched>? AND s.generation=u.generation AND u.active").bind(&b.sid).bind(t).bind(t-1800).fetch_optional(&mut *db).await?;
+    let user = sqlx::query(
+        "SELECT u.*,s.auth_time
+         FROM sessions s
+         JOIN users u ON u.id=s.user_id
+         WHERE s.hash=? AND s.revoked IS NULL AND s.expires>? AND s.touched>? AND
+         s.generation=u.generation AND u.active",
+    )
+    .bind(&b.sid)
+    .bind(t)
+    .bind(t - 1800)
+    .fetch_optional(&mut *db)
+    .await?;
     if user.is_some() {
         sqlx::query("UPDATE sessions SET touched=? WHERE hash=?")
             .bind(t)
@@ -225,6 +246,7 @@ pub async fn session(db: &mut SqliteConnection, b: &Browser) -> Result<Option<Sq
     }
     Ok(user)
 }
+
 async fn info(State(a): State<App>, axum::Extension(b): axum::Extension<Browser>) -> Reply {
     let mut db = a.pool.acquire().await?;
     let user = session(&mut db, &b).await?;
@@ -233,9 +255,11 @@ async fn info(State(a): State<App>, axum::Extension(b): axum::Extension<Browser>
     )
     .into_response())
 }
+
 pub fn page() -> Html<&'static str> {
     Html(include_str!("../ui/dist/index.html"))
 }
+
 pub async fn serve(c: Config, pool: SqlitePool, root: [u8; 32]) -> Result<()> {
     use crate::{oidc as o, passkeys as p};
     let u = Url::parse(&c.issuer)?;
