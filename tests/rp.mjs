@@ -1,0 +1,241 @@
+// Run with node tests/rp.mjs [path to tkid]. All state stays in a disposable project subdirectory.
+import assert from 'node:assert/strict'
+import { spawn, spawnSync } from 'node:child_process'
+import { createPublicKey, verify } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { createServer } from 'node:net'
+import { once } from 'node:events'
+import { DatabaseSync } from 'node:sqlite'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { Authenticator } from './authenticator.mjs'
+
+const binary = resolve(process.argv[2] || 'target/debug/tkid')
+const dir = mkdtempSync(resolve('target/rp-'))
+const issuer = 'https://op.example.test'
+const addr = createServer().listen(0,'127.0.0.1')
+await once(addr, 'listening')
+const listen = '127.0.0.1:' + addr.address().port
+addr.close()
+const env = {TKID_ROOT_KEY_FILE:dir+'/fixture',TKID_ISSUER:issuer,TKID_DATA_DIR:dir+'/data',TKID_LISTEN:listen}
+writeFileSync(env.TKID_ROOT_KEY_FILE, Buffer.alloc(32, 42), {mode:0o400})
+writeFileSync(dir+'/config.toml', 'issuer="https://overridden.example.test"')
+function cli(args,ok=true) {
+  const r=spawnSync(binary,args,{cwd:dir,env,encoding:'utf8'})
+  assert.equal(r.status===0,ok, args.slice(0,2).join(' ') + ' unexpected status ' + r.status)
+  return r.stdout.trim()
+}
+let server, db, clientSecret, token, csrf, logs='', cookies={}, proxy={}
+async function stop(){
+  if(server?.exitCode===null && server.signalCode===null) {
+    server.kill();await once(server,'exit')
+  }
+}
+async function start(proxies=''){
+  await stop()
+  server=spawn(binary,['serve'],{cwd:dir,env:{...env,TKID_TRUSTED_PROXIES:proxies}})
+  server.stdout.on('data',d=>logs+=d)
+  server.stderr.on('data',d=>logs+=d)
+  for(let i=0;i<100;i++){
+    try {await http('/jwks');return} catch {await sleep(40)}
+  }
+  throw Error('server startup failed')
+}
+async function http(path,opts={}){
+  const r=await fetch('http://'+listen+path,{redirect:'manual',...opts,
+    headers:{cookie:Object.values(cookies).join('; '),...proxy,...opts.headers}})
+  for(const h of r.headers.getSetCookie()){
+    assert.ok(h.includes('Secure; HttpOnly; SameSite=Lax') && h.includes('Path=/') && !h.includes('Domain='))
+    cookies[h.split('=')[0]]=h.split(';')[0]
+  }
+  if(path!='/jwks') assert.equal(r.headers.get('cache-control'),'no-store')
+  const text=await r.text()
+  return {status:r.status,headers:r.headers,loc:r.headers.get('location'),
+    data:r.headers.get('content-type')?.includes('application/json')?JSON.parse(text):text}
+}
+async function session(){
+  const r=await http('/api/v1/session')
+  assert.equal(r.status,200)
+  assert.equal(r.data.issuer,issuer)
+  csrf=r.data.csrf
+  return r.data
+}
+async function api(path,body,expected=200,headers={}){
+  const r=await http('/api/v1/'+path,body===undefined?{}:{method:'POST',
+    headers:{origin:issuer,'x-csrf-token':csrf,'content-type':'application/json',...headers},body:JSON.stringify(body)})
+  assert.equal(r.status,expected,path+' status '+r.status)
+  return r
+}
+const device = new Authenticator(issuer)
+const login='login/passkey/', reg='passkeys/register/', redeem='enrollments/redeem'
+async function authenticate(options={},config={},expected=200,auth=device){
+  const r=await api(login+'options',options)
+  const list=r.data.publicKey.allowCredentials??[]
+  assert.equal(list.length,options.login?8:0)
+  const payload=auth.respond(r.data,config)
+  await api(login+'finish',payload,expected)
+  if(expected===200) await session()
+  return payload
+}
+const uri='https://rp.example.test/callback?fixed=1', local='http://localhost:3030/cb'
+// RFC 7636 Appendix B
+const verifier='dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'
+const params={client_id:'rp',response_type:'code',scope:'openid email profile',redirect_uri:uri,
+  nonce:'nonce-시험',state:'a +/%',code_challenge_method:'S256',code_challenge:'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM'}
+function authorize(extra={},post=false){
+  const body=new URLSearchParams({...params,...extra})
+  for(const [k,v] of Object.entries(extra)) if(v===null) body.delete(k)
+  return post?http('/authorize',{method:'POST',body}):http('/authorize?'+body)
+}
+function callback(r,error){
+  assert.equal(r.status,303)
+  assert.ok(r.loc.startsWith(uri+'&'))
+  const p=new URL(r.loc).searchParams
+  assert.equal(p.get('state'),params.state)
+  assert.equal(p.get('error'),error??null)
+  if(!error)assert.ok(p.has('code'))
+  return p.get('code')
+}
+async function flow(r,stage){
+  assert.equal(r.status,303)
+  assert.ok(r.loc.startsWith('/flow/'))
+  const id=r.loc.split('/')[2]
+  const view=(await api('flows/'+id)).data
+  assert.equal(view.stage,stage)
+  assert.equal(view.app,'시험 앱')
+  return id
+}
+async function consent(id,allow){
+  await api('flows/'+id+'/consent',{allow})
+  return http('/continue/'+id)
+}
+function exchange(code,extra={},secret=clientSecret,method='basic'){
+  const p={code,redirect_uri:uri,grant_type:'authorization_code',code_verifier:verifier,...extra}
+  const headers={}
+  if(method==='basic')headers.authorization='Basic '+Buffer.from('rp:'+secret).toString('base64')
+  else Object.assign(p,{client_id:'rp',client_secret:secret})
+  const body=new URLSearchParams(p)
+  for(const [k,v] of Object.entries(p))if(v===null)body.delete(k)
+  return http('/token',{method:'POST',headers,body})
+}
+function info(t,method='GET'){return http('/userinfo',{method,headers:{authorization:'Bearer '+t}})}
+async function verifyJwt(tokens){
+  assert.equal(tokens.expires_in,600)
+  const [h,p,s]=tokens.id_token.split('.')
+  const parse=x=>JSON.parse(Buffer.from(x,'base64url'))
+  assert.equal(parse(h).alg,'RS256')
+  const jwk=(await http('/jwks')).data.keys.find(k=>k.kid===parse(h).kid)
+  assert.ok(jwk && !jwk.d && jwk.use==='sig')
+  const pub=createPublicKey({key:jwk,format:'jwk'})
+  assert.ok(verify('RSA-SHA256',Buffer.from(h+'.'+p),pub,Buffer.from(s,'base64url')))
+  const v=parse(p)
+  assert.equal(v.iss,issuer);assert.equal(v.aud,'rp');assert.equal(v.nonce,params.nonce)
+  assert.equal(v.exp,v.iat+300);assert.ok(v.exp>Date.now()/1000)
+  assert.equal(v.auth_time,db.prepare('select max(auth_time) t from sessions where user_id is not null').get().t)
+  assert.equal(v.email_verified,true)
+  for(const m of ['GET','POST']){
+    const r=await info(tokens.access_token,m)
+    assert.equal(r.status,200);assert.equal(r.data.sub,v.sub);assert.equal(r.data.email,v.email)
+  }
+  return parse(h).kid
+}
+try{
+  token=cli(['init','admin','admin@example.test'])
+  db=new DatabaseSync(dir+'/data/tkid.db')
+  clientSecret=cli(['client','add','rp','--name','시험 앱','--redirect',uri,'--redirect',local,'--scope',params.scope])
+  for(const bad of ['http://127.0.0.1/cb','http://localhost.example/cb','https://user@rp.example/cb','https://*.example/cb','https://rp.example/cb#frag'])
+    cli(['client','set','rp','--redirect',bad],false)
+  cli(['client','set','rp','--skip-consent','true'],false)
+  await start()
+  await session()
+  assert.match((await http('/')).headers.get('content-security-policy'),/frame-ancestors 'none'/)
+  await api(redeem,{token},403,{origin:'https://bad.test'})
+  await api(redeem,{token},403,{'x-csrf-token':'wrong'})
+  await api(redeem,{token})
+  await session()
+  const enroll=(await api(reg+'options',{})).data
+  assert.equal(enroll.publicKey.authenticatorSelection.residentKey,'required')
+  await api(reg+'finish',device.respond(enroll))
+  await session()
+  cli(['init','other','a@example.test'],false)
+  cli(['user','disable','admin'],false)
+  cli(['user','verify-email','admin','--evidence','fixture'])
+  console.log('등록과 초기화, CSRF, CLI 확인')
+  const doc=(await http('/.well-known/openid-configuration')).data
+  assert.equal(doc.issuer,issuer)
+  assert.deepEqual(doc.code_challenge_methods_supported,['S256'])
+  callback(await authorize({prompt:'none'}),'login_required')
+  for(const redirect_uri of [uri.replace('test','test.invalid'),uri.replace('/callback',':443/callback'),uri+'2',encodeURIComponent(uri),local.replace('3030','3031')]){
+    const r=await authorize({redirect_uri})
+    assert.equal(r.status,400);assert.equal(r.loc,null)
+  }
+  assert.ok((await authorize({redirect_uri:local,prompt:'none'})).loc.startsWith(local+'?'))
+  for(const extra of [{prompt:'none login'},{max_age:'-1'},{code_challenge:null},{code_challenge_method:null},{code_challenge_method:'plain'},{code_challenge:'wrong'}])
+    callback(await authorize(extra),'invalid_request')
+  callback(await authorize({scope:'openid offline_access'}),'invalid_scope')
+  const fid=await flow(await authorize({},true),'login')
+  await authenticate({flow:fid},{count:1})
+  const need=await flow(await http('/continue/'+fid),'consent')
+  callback(await authorize({prompt:'none'}),'consent_required')
+  callback(await consent(need,false),'access_denied')
+  const code=callback(await consent(await flow(await authorize(),'consent'),true))
+  for(const extra of [{code_verifier:'b'.repeat(43)},{code_verifier:null},{redirect_uri:local}]){
+    assert.equal((await exchange(code,extra)).data.error,'invalid_grant')
+  }
+  assert.equal((await exchange(code,{client_secret:clientSecret})).data.error,'invalid_client')
+  assert.equal((await exchange(code,{},clientSecret,'post')).data.error,'invalid_client')
+  const issued=await exchange(code)
+  assert.equal(issued.status,200)
+  const kid=await verifyJwt(issued.data)
+  assert.equal((await exchange(code)).data.error,'invalid_grant')
+  assert.equal((await info(issued.data.access_token)).status,401)
+  console.log('PKCE, 동의, RS256 독립 검증, UserInfo 및 재사용 폐기 확인')
+  const concurrent=callback(await authorize({prompt:'none'}))
+  const results=await Promise.all([exchange(concurrent),exchange(concurrent)])
+  assert.deepEqual(results.map(x=>x.status).sort(),[200,400])
+  assert.equal((await info(results.find(r=>r.status===200).data.access_token)).status,401)
+  assert.equal(db.prepare("SELECT count(*) n FROM audit_events WHERE event='code-reuse'").get().n,2)
+  await flow(await authorize({max_age:0}),'login')
+  await flow(await authorize({prompt:'login select_account consent'}),'login')
+  callback(await authorize({prompt:'none',max_age:0}),'login_required')
+  callback(await authorize({prompt:'none',id_token_hint:issued.data.id_token}))
+  callback(await authorize({id_token_hint:issued.data.id_token+'x'}),'invalid_request')
+  cli(['client','set','rp','--first-party','true','--skip-consent','true','--auth','client_secret_post'])
+  const postCode=callback(await authorize({prompt:'none'}))
+  assert.equal((await exchange(postCode)).data.error,'invalid_client')
+  const next=cli(['key','rotate'])
+  assert.equal((await http('/jwks')).data.keys.length,2)
+  cli(['key','rotate','--activate',next])
+  cli(['key','rotate','--remove',kid],false)
+  assert.equal(await verifyJwt((await exchange(postCode,{},clientSecret,'post')).data),next)
+  await flow(await authorize({prompt:'consent'}),'consent')
+  console.log('동시 교환, prompt, 동의 생략, 키 중첩과 인증 방식 확인')
+  await authenticate({login:'admin'},{count:2,handle:null})
+  await start('127.0.0.1')
+  assert.equal((await http('/')).status,403)
+  for(const ip of ['bad','192.0.2.1, 192.0.2.2']){
+    assert.equal((await http('/',{headers:{'cf-connecting-ip':ip}})).status,403)
+  }
+  let n=0
+  for(const wrong of [{origin:'https://sub.op.example.test'},{rp:'example.test'},{crossOrigin:true},{uv:false},{count:1},{count:2},{handle:Buffer.alloc(16).toString('base64url')}]){
+    proxy={'cf-connecting-ip':'192.0.2.'+(++n)}
+    await authenticate({},{count:3,...wrong},400)
+  }
+  assert.equal(db.prepare('SELECT counter FROM passkeys').get().counter,2)
+  const blocked=await api(redeem,{token},429)
+  assert.ok(Number(blocked.headers.get('retry-after'))>=1)
+  proxy={'cf-connecting-ip':'192.0.2.100'}
+  await api(redeem,{token},400)
+  await start('192.0.2.1')
+  assert.equal((await http('/')).status,403)
+  await start()
+  await api(redeem,{token},400)
+  proxy={'cf-connecting-ip':'192.0.2.101','x-forwarded-for':'127.0.0.2'}
+  await api(redeem,{token},429)
+  assert.ok(![token,clientSecret,issued.data.access_token,issued.data.id_token,params.state,code].some(v=>logs.includes(v)))
+  console.log('로그인명, origin·RP ID·UV·카운터 거절, 백오프와 프록시 확인')
+}finally{
+  await stop()
+  db?.close()
+  rmSync(dir,{recursive:true,force:true})
+}
