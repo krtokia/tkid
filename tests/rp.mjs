@@ -207,6 +207,10 @@ async function verifyJwt(tokens) {
     assert.equal(r.data.sub, v.sub)
     assert.equal(r.data.email, v.email)
   }
+  if (process.env.RP_TEST_PIPE === '1' && !process.stdout.isTTY) {
+    const sample = { n: jwk.n, e: jwk.e, jwt: tokens.id_token, auth_time: v.auth_time }
+    process.stdout.write(JSON.stringify(sample) + '\n')
+  }
   return parse(h).kid
 }
 try {
@@ -249,7 +253,7 @@ try {
   cli(['init', 'other', 'a@example.test'], false)
   cli(['user', 'disable', 'admin'], false)
   cli(['user', 'verify-email', 'admin', '--evidence', 'fixture'])
-  console.log('등록과 초기화, CSRF, CLI 확인')
+  console.error('등록과 초기화, CSRF, CLI 확인')
   const doc = (await http('/.well-known/openid-configuration')).data
   assert.equal(doc.issuer, issuer)
   assert.deepEqual(doc.code_challenge_methods_supported, ['S256'])
@@ -307,7 +311,7 @@ try {
   const kid = await verifyJwt(issued.data)
   assert.equal((await exchange(code)).data.error, 'invalid_grant')
   assert.equal((await info(issued.data.access_token)).status, 401)
-  console.log('PKCE, 동의, RS256 독립 검증, UserInfo 및 재사용 폐기 확인')
+  console.error('PKCE, 동의, RS256 독립 검증, UserInfo 및 재사용 폐기 확인')
   const expired = callback(await authorize())
   db.exec('UPDATE authorization_codes SET expires=0 WHERE exchanged IS NULL')
   assert.equal((await exchange(expired)).data.error, 'invalid_grant')
@@ -343,7 +347,7 @@ try {
   cli(['key', 'rotate', '--remove', kid], false)
   assert.equal(await verifyJwt((await exchange(postCode, {}, clientSecret, 'post')).data), next)
   await flow(await authorize({ prompt: 'consent' }), 'consent')
-  console.log('동시 교환, prompt, 동의 생략, 키 중첩과 인증 방식 확인')
+  console.error('동시 교환, prompt, 동의 생략, 키 중첩과 인증 방식 확인')
   const oldCookies = { ...cookies }
   const previousToken = (await exchange(callback(await authorize()), {}, clientSecret, 'post')).data
   await authenticate({ login: 'admin' }, { count: 2, handle: null })
@@ -386,7 +390,7 @@ try {
   assert.equal((await exchange(newCode, {}, rotated, 'post')).data.error, 'invalid_grant')
   assert.ok(!cli(['client', 'list']).includes(rotated))
   assert.ok(cli(['user', 'list']).includes('guest'))
-  console.log('세션 교체, 계정 분리, 초대·중지와 정책 변경 확인')
+  console.error('세션 교체, 계정 분리, 초대·중지와 정책 변경 확인')
   const stale = device.respond((await api(login + 'options', {})).data, { count: 3 })
   await start('127.0.0.1')
   assert.equal((await http('/')).status, 403)
@@ -431,7 +435,7 @@ try {
       (v) => logs.includes(v),
     ),
   )
-  console.log('로그인명, origin·RP ID·UV·카운터 거절, 백오프와 프록시 확인')
+  console.error('로그인명, origin·RP ID·UV·카운터 거절, 백오프와 프록시 확인')
 } finally {
   await stop()
   db?.close()

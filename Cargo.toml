@@ -22,3 +22,6 @@ webauthn-rs = { version = "0.6.3", features = ["conditional-ui","danger-credenti
 
 [profile.dev]
 debug = 0
+
+[dev-dependencies]
+jsonwebtoken = { version = "10", default-features = false, features = ["rust_crypto"] }
