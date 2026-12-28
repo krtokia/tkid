@@ -63,6 +63,7 @@ pub async fn redeem(
     let mut tx = a.pool.begin_with("BEGIN IMMEDIATE").await?;
     let hash = digest("enroll", &p.token);
     let row=sqlx::query("UPDATE enrollments SET consumed=? WHERE hash=? AND consumed IS NULL AND expires>? AND generation=(SELECT generation FROM instance_state) RETURNING generation,expires,user_id").bind(now()).bind(&hash).bind(now()).fetch_one(&mut *tx).await?;
+    revoke(&mut tx, &b).await?;
     let raw = random()?;
     sqlx::query("INSERT INTO sessions(hash,enrollment,method,generation,auth_time,touched,expires) VALUES(?,?,'enroll',?,?,?,?)")
  .bind(digest("session",&raw)).bind(hash).bind(row.get::<i64,_>("generation")).bind(now()).bind(now()).bind(row.get::<i64,_>("expires")).execute(&mut *tx).await?;
@@ -131,6 +132,9 @@ pub async fn registered(
     let reg: RegisterPublicKeyCredential = serde_json::from_value(p.credential)?;
     let key = a.wa.finish_passkey_registration(&reg, &state)?;
     let cred: Credential = key.clone().into();
+    if cred.cred_id.as_slice() != reg.raw_id || !cred.user_verified {
+        return Err(anyhow::anyhow!("credential").into());
+    }
     let mut tx = a.pool.begin_with("BEGIN IMMEDIATE").await?;
     let r = enrollment(&mut tx, &b).await?;
     let uid: &str = r.get("user_id");
@@ -177,6 +181,11 @@ pub async fn login(
     Extension(b): Extension<Browser>,
     Json(p): Json<Start>,
 ) -> Reply {
+    if p.login.as_ref().is_some_and(|v| v.len() > 128)
+        || p.flow.as_ref().is_some_and(|v| v.len() != 43)
+    {
+        return Err(anyhow::anyhow!("options").into());
+    }
     let (opts, state) = a.wa.start_discoverable_authentication()?;
     let mut v = serde_json::to_value(opts)?;
     if let Some(name) = &p.login {

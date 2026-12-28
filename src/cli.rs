@@ -193,6 +193,28 @@ pub async fn run(args: Args, pool: &SqlitePool, c: &Config, root: &[u8]) -> Resu
     } else {
         keys::read(c, root, &keys::active(db).await?)?;
     }
+    // Local OS access remains mandatory. Sensitive changes also need a fresh
+    // passkey verification by an active administrator on this instance.
+    let sensitive = match &args.cmd {
+        Command::Client(Client::RotateSecret { .. }) => true,
+        Command::Client(Client::Set { options, .. }) => !options.redirect.is_empty(),
+        _ => false,
+    };
+    if sensitive {
+        let fresh: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id
+             WHERE u.active AND u.admin AND u.generation=s.generation AND s.revoked IS NULL
+             AND s.method='passkey' AND s.auth_time>? AND s.expires>?)",
+        )
+        .bind(now() - 300)
+        .bind(now())
+        .fetch_one(&mut *db)
+        .await?;
+        ensure!(
+            fresh,
+            "sign in as an administrator with a passkey in the last five minutes"
+        );
+    }
     let (event, target) = match args.cmd {
         Command::Serve => {
             tx.commit().await?;

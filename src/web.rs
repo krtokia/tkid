@@ -13,7 +13,7 @@ use std::{
     collections::HashMap,
     net::{IpAddr, SocketAddr},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::Semaphore;
 use webauthn_rs::prelude::{Url, Webauthn, WebauthnBuilder};
@@ -24,7 +24,7 @@ pub struct Server {
     pub pool: SqlitePool,
     pub wa: Webauthn,
     pub pending: Mutex<HashMap<String, crate::passkeys::Pending>>,
-    failures: Mutex<HashMap<IpAddr, (i64, u32)>>,
+    failures: Mutex<HashMap<IpAddr, (Instant, u32)>>,
     slots: Semaphore,
 }
 #[derive(Clone)]
@@ -108,6 +108,9 @@ async fn protect(
     h.insert("x-request-id", rid.parse().unwrap());
     res
 }
+fn backoff(attempts: u32) -> u64 {
+    (1u64 << attempts.saturating_sub(1).min(9)).min(300)
+}
 async fn guard(a: App, peer: IpAddr, mut req: Request, next: Next, rid: &str) -> Reply {
     let h = req.headers();
     let ip = if a.c.trusted_proxies.is_empty() {
@@ -142,13 +145,18 @@ async fn guard(a: App, peer: IpAddr, mut req: Request, next: Next, rid: &str) ->
     {
         return Ok(StatusCode::FORBIDDEN.into_response());
     }
-    let check = path.ends_with("/finish") || path == "/api/v1/enrollments/redeem";
+    let check = req.method() == Method::POST
+        && matches!(
+            path.as_str(),
+            "/api/v1/login/passkey/finish"
+                | "/api/v1/passkeys/register/finish"
+                | "/api/v1/enrollments/redeem"
+        );
     let _permit = if check {
         let mut failures = a.failures.lock().unwrap();
-        let t = now();
-        failures.retain(|_, (last, _)| t - *last < 900);
+        failures.retain(|_, (last, _)| last.elapsed() < Duration::from_secs(900));
         if let Some((last, n)) = failures.get(&ip) {
-            let wait = last + (1i64 << (*n - 1).min(9)).min(300) - t;
+            let wait = backoff(*n).saturating_sub(last.elapsed().as_secs());
             if wait > 0 {
                 return Ok((
                     StatusCode::TOO_MANY_REQUESTS,
@@ -193,9 +201,12 @@ async fn guard(a: App, peer: IpAddr, mut req: Request, next: Next, rid: &str) ->
         if success {
             m.remove(&ip);
         } else if m.len() < 65536 || m.contains_key(&ip) {
-            let e = m.entry(ip).or_default();
-            *e = (now(), (e.1 + 1).min(10));
+            let e = m.entry(ip).or_insert((Instant::now(), 0));
+            *e = (Instant::now(), (e.1 + 1).min(10));
         }
+    }
+    if path.starts_with("/continue/") && res.status().is_client_error() {
+        res = (res.status(), page()).into_response();
     }
     if browser && fresh {
         set_cookie(&mut res, "tkid-browser", &value);
@@ -287,4 +298,15 @@ pub async fn serve(c: Config, pool: SqlitePool, root: [u8; 32]) -> Result<()> {
     )
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn wait_doubles_and_caps_at_five_minutes() {
+        assert_eq!(
+            (1..=11).map(super::backoff).collect::<Vec<_>>(),
+            [1, 2, 4, 8, 16, 32, 64, 128, 256, 300, 300]
+        );
+    }
 }
