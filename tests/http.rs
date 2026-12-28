@@ -11,12 +11,30 @@ struct Sample {
     auth_time: i64,
 }
 
-#[test]
-fn local_rp() {
+macro_rules! rp_tests {
+    ($($group:ident),+) => {$(
+        #[test]
+        fn $group() { local_rp(stringify!($group)); }
+    )+};
+}
+rp_tests!(
+    oidc_flow,
+    pkce,
+    redirect,
+    code_reuse,
+    client_auth,
+    claims,
+    prompt,
+    passkeys,
+    session_csrf,
+    backoff_proxy
+);
+
+fn local_rp(group: &str) {
     // Only the private child pipe carries ID-token fixtures. No credential
     // arguments, files or diagnostic dumps are needed.
     let output = Command::new("node")
-        .args(["tests/rp.mjs", env!("CARGO_BIN_EXE_tkid")])
+        .args(["tests/rp.mjs", env!("CARGO_BIN_EXE_tkid"), group])
         .env("RP_TEST_PIPE", "1")
         .stderr(Stdio::inherit())
         .output()
@@ -51,5 +69,9 @@ fn local_rp() {
         assert!(decode::<Value>(std::str::from_utf8(&altered).unwrap(), &key, &checks).is_err());
         count += 1;
     }
-    assert_eq!(count, 2, "expected both signing keys");
+    assert_eq!(
+        count,
+        if group == "oidc_flow" { 2 } else { 0 },
+        "expected both signing keys"
+    );
 }

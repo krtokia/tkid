@@ -120,18 +120,20 @@ fn backoff(attempts: u32) -> u64 {
     (1u64 << attempts.saturating_sub(1).min(9)).min(300)
 }
 
+fn client_ip(trusted: &[IpAddr], peer: IpAddr, h: &HeaderMap) -> Option<IpAddr> {
+    if trusted.is_empty() {
+        Some(peer)
+    } else if !trusted.contains(&peer) || h.contains_key("cf-worker") {
+        None
+    } else {
+        one(h, "cf-connecting-ip")?.parse().ok()
+    }
+}
+
 async fn guard(a: App, peer: IpAddr, mut req: Request, next: Next, rid: &str) -> Reply {
     let h = req.headers();
-    let ip = if a.c.trusted_proxies.is_empty() {
-        peer
-    } else {
-        if !a.c.trusted_proxies.contains(&peer) || h.contains_key("cf-worker") {
-            return Ok(StatusCode::FORBIDDEN.into_response());
-        }
-        let Some(ip) = one(h, "cf-connecting-ip").and_then(|s| s.parse().ok()) else {
-            return Ok(StatusCode::FORBIDDEN.into_response());
-        };
-        ip
+    let Some(ip) = client_ip(&a.c.trusted_proxies, peer, h) else {
+        return Ok(StatusCode::FORBIDDEN.into_response());
     };
     let raw = cookie(h, "__Host-tkid-browser");
     let fresh = raw.is_none();
@@ -336,6 +338,19 @@ pub async fn serve(c: Config, pool: SqlitePool, root: [u8; 32]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    #[test]
+    fn proxy_ip_requires_one_header_from_trusted_peer() {
+        let peer = IpAddr::from([127, 0, 0, 1]);
+        let ip = IpAddr::from([192, 0, 2, 1]);
+        let mut h = HeaderMap::new();
+        h.insert("cf-connecting-ip", "192.0.2.1".parse().unwrap());
+        assert_eq!(client_ip(&[], peer, &h), Some(peer));
+        assert_eq!(client_ip(&[peer], peer, &h), Some(ip));
+        assert_eq!(client_ip(&[ip], peer, &h), None);
+        h.append("cf-connecting-ip", "192.0.2.1".parse().unwrap());
+        assert_eq!(client_ip(&[peer], peer, &h), None);
+    }
     #[test]
     fn wait_doubles_and_caps_at_five_minutes() {
         assert_eq!(

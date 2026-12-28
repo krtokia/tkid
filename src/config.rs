@@ -126,3 +126,12 @@ pub async fn prune(pool: &SqlitePool) -> Result<()> {
     tx.commit().await?;
     Ok(())
 }
+
+#[test]
+fn parse_config() {
+    let c: Config = toml::from_str("trusted_proxies=['::1']").unwrap();
+    assert!(c.trusted_proxies[0].is_loopback());
+    for s in ["trusted_proxy=[]", "trusted_proxies=['bad']", "listen='no'"] {
+        assert!(toml::from_str::<Config>(s).is_err());
+    }
+}

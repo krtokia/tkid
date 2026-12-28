@@ -556,7 +556,7 @@ pub async fn token(
     }
     let t = now();
     if row.get::<i64, _>("expires") <= t
-        || get(&p, "redirect_uri") != row.get::<&str, _>("uri")
+        || !redirect_matches(get(&p, "redirect_uri"), row.get("uri"))
         || !pkce(get(&p, "code_verifier"), row.get("challenge"))
         || (client.get::<bool, _>("require_verified")
             && row.get::<Option<i64>, _>("verified_at").is_none())
@@ -638,4 +638,39 @@ pub async fn userinfo(
         Some(r) => Json(claims(&r)).into_response(),
         None => oauth_error("invalid_token"),
     })
+}
+
+fn redirect_matches(actual: &str, registered: &str) -> bool {
+    actual == registered
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn redirect_exact() {
+        let uri = "https://rp.example/cb";
+        assert!(redirect_matches(uri, uri));
+        for other in [
+            "https://rp.example:443/cb",
+            "https://rp.example/cb/",
+            "https://rp.example/%63b",
+        ] {
+            assert!(!redirect_matches(other, uri));
+        }
+    }
+    #[test]
+    fn pkce_s256() {
+        let challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+        assert!(pkce(
+            "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+            challenge
+        ));
+        for bad in ["a".repeat(42), "a".repeat(129), "+".repeat(43)] {
+            assert!(!pkce(
+                &bad,
+                &B64.encode(openssl::sha::sha256(bad.as_bytes()))
+            ));
+        }
+    }
 }

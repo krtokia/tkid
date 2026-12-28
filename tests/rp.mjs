@@ -10,6 +10,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { Authenticator } from './authenticator.mjs'
 
+const group = process.argv[3]
+const run = (...names) => !group || names.includes(group)
 const binary = resolve(process.argv[2] || 'target/debug/tkid')
 const dir = mkdtempSync(resolve('target/rp-'))
 const issuer = 'https://op.example.test'
@@ -230,14 +232,16 @@ try {
     params.scope,
   ])
   cli(['client', 'rotate-secret', 'rp'], false)
-  for (const bad of [
-    'http://127.0.0.1/cb',
-    'http://localhost.example/cb',
-    'https://user@rp.example/cb',
-    'https://*.example/cb',
-    'https://rp.example/cb#frag',
-  ])
-    cli(['client', 'add', 'invalid', '--name', 'test', '--redirect', bad], false)
+  if (run('redirect')) {
+    for (const bad of [
+      'http://127.0.0.1/cb',
+      'http://localhost.example/cb',
+      'https://user@rp.example/cb',
+      'https://*.example/cb',
+      'https://rp.example/cb#frag',
+    ])
+      cli(['client', 'add', 'invalid', '--name', 'test', '--redirect', bad], false)
+  }
   cli(['client', 'set', 'rp', '--skip-consent', 'true'], false)
   await start()
   await session()
@@ -253,189 +257,258 @@ try {
   cli(['init', 'other', 'a@example.test'], false)
   cli(['user', 'disable', 'admin'], false)
   cli(['user', 'verify-email', 'admin', '--evidence', 'fixture'])
-  console.error('등록과 초기화, CSRF, CLI 확인')
-  const doc = (await http('/.well-known/openid-configuration')).data
-  assert.equal(doc.issuer, issuer)
-  assert.deepEqual(doc.code_challenge_methods_supported, ['S256'])
-  callback(await authorize({ prompt: 'none' }), 'login_required')
-  for (const redirect_uri of [
-    uri.replace('test', 'test.invalid'),
-    uri.replace('/callback', ':443/callback'),
-    uri + '2',
-    encodeURIComponent(uri),
-    local.replace('3030', '3031'),
-  ]) {
-    const r = await authorize({ redirect_uri })
-    assert.equal(r.status, 400)
-    assert.equal(r.loc, null)
+  if (
+    run(
+      'oidc_flow',
+      'redirect',
+      'pkce',
+      'code_reuse',
+      'client_auth',
+      'claims',
+      'prompt',
+      'session_csrf',
+    )
+  ) {
+    const doc = (await http('/.well-known/openid-configuration')).data
+    assert.equal(doc.issuer, issuer)
+    assert.deepEqual(doc.code_challenge_methods_supported, ['S256'])
+    callback(await authorize({ prompt: 'none' }), 'login_required')
+    if (run('redirect')) {
+      for (const redirect_uri of [
+        uri.replace('test', 'test.invalid'),
+        uri.replace('/callback', ':443/callback'),
+        uri + '2',
+        encodeURIComponent(uri),
+        local.replace('3030', '3031'),
+      ]) {
+        const r = await authorize({ redirect_uri })
+        assert.equal(r.status, 400)
+        assert.equal(r.loc, null)
+      }
+      assert.ok(
+        (await authorize({ redirect_uri: local, prompt: 'none' })).loc.startsWith(local + '?'),
+      )
+    }
+    if (run('pkce')) {
+      for (const extra of [
+        { prompt: 'none login' },
+        { max_age: '-1' },
+        { code_challenge: null },
+        { code_challenge_method: null },
+        { code_challenge_method: 'plain' },
+        { code_challenge: 'wrong' },
+      ])
+        callback(await authorize(extra), 'invalid_request')
+    }
+    callback(await authorize({ scope: 'openid offline_access' }), 'invalid_scope')
+    const duplicate = await http('/authorize?' + new URLSearchParams(params) + '&client_id=rp')
+    assert.equal(duplicate.status, 400)
+    assert.equal(duplicate.loc, null)
+    const fid = await flow(await authorize({}, true), 'login')
+    await authenticate({ flow: fid }, { count: 1 })
+    const need = await flow(await http('/continue/' + fid), 'consent')
+    callback(await authorize({ prompt: 'none' }), 'consent_required')
+    callback(await consent(need, false), 'access_denied')
+    if (run('claims')) {
+      const small = callback(
+        await consent(
+          await flow(await authorize({ scope: 'openid', nonce: null }), 'consent'),
+          true,
+        ),
+      )
+      const minimal = (await exchange(small)).data
+      const payload = JSON.parse(Buffer.from(minimal.id_token.split('.')[1], 'base64url'))
+      for (const k of ['nonce', 'email', 'name', 'preferred_username']) assert.ok(!(k in payload))
+      assert.deepEqual(Object.keys((await info(minimal.access_token)).data), ['sub'])
+      callback(await authorize({ prompt: 'none' }), 'consent_required')
+    }
+    const code = callback(await consent(await flow(await authorize(), 'consent'), true))
+    if (run('pkce')) {
+      for (const extra of [
+        { code_verifier: 'b'.repeat(43) },
+        { code_verifier: null },
+        { redirect_uri: local },
+      ]) {
+        assert.equal((await exchange(code, extra)).data.error, 'invalid_grant')
+      }
+    }
+    if (run('client_auth')) {
+      assert.equal(
+        (await exchange(code, { client_secret: clientSecret })).data.error,
+        'invalid_client',
+      )
+      assert.equal((await exchange(code, {}, clientSecret, 'post')).data.error, 'invalid_client')
+    }
+    const issued = await exchange(code)
+    assert.equal(issued.status, 200)
+    const kid = run('oidc_flow') && (await verifyJwt(issued.data))
+    if (run('code_reuse')) {
+      assert.equal((await exchange(code)).data.error, 'invalid_grant')
+      assert.equal((await info(issued.data.access_token)).status, 401)
+      const expired = callback(await authorize())
+      db.exec('UPDATE authorization_codes SET expires=0 WHERE exchanged IS NULL')
+      assert.equal((await exchange(expired)).data.error, 'invalid_grant')
+      const concurrent = callback(await authorize({ prompt: 'none' }))
+      const results = await Promise.all([exchange(concurrent), exchange(concurrent)])
+      assert.deepEqual(results.map((x) => x.status).sort(), [200, 400])
+      assert.equal(
+        (await info(results.find((r) => r.status === 200).data.access_token)).status,
+        401,
+      )
+      assert.equal(
+        db.prepare("SELECT count(*) n FROM audit_events WHERE event='code-reuse'").get().n,
+        2,
+      )
+    }
+    if (run('prompt')) {
+      await flow(await authorize({ max_age: 0 }), 'login')
+      await flow(await authorize({ prompt: 'login select_account consent' }), 'login')
+      callback(await authorize({ prompt: 'none', max_age: 0 }), 'login_required')
+      callback(await authorize({ prompt: 'none', id_token_hint: issued.data.id_token }))
+      callback(await authorize({ id_token_hint: issued.data.id_token + 'x' }), 'invalid_request')
+    }
+    if (run('client_auth', 'session_csrf', 'oidc_flow', 'prompt')) {
+      cli([
+        'client',
+        'set',
+        'rp',
+        '--first-party',
+        'true',
+        '--skip-consent',
+        'true',
+        '--auth',
+        'client_secret_post',
+      ])
+      const postCode = callback(await authorize({ prompt: 'none' }))
+      assert.equal((await exchange(postCode)).data.error, 'invalid_client')
+      if (run('oidc_flow')) {
+        const next = cli(['key', 'rotate'])
+        assert.equal((await http('/jwks')).data.keys.length, 2)
+        cli(['key', 'rotate', '--activate', next])
+        cli(['key', 'rotate', '--remove', kid], false)
+        assert.equal(
+          await verifyJwt((await exchange(postCode, {}, clientSecret, 'post')).data),
+          next,
+        )
+      }
+      await flow(await authorize({ prompt: 'consent' }), 'consent')
+      if (run('session_csrf')) {
+        const oldCookies = { ...cookies }
+        const previousToken = (
+          await exchange(callback(await authorize()), {}, clientSecret, 'post')
+        ).data
+        await authenticate({ login: 'admin' }, { count: 2, handle: null })
+        assert.ok(cookies['__Host-tkid'] !== oldCookies['__Host-tkid'])
+        assert.equal((await info(previousToken.access_token)).status, 401)
+        const adminCookies = { ...cookies }
+        cookies = oldCookies
+        assert.equal((await session()).login, null)
+        cookies = adminCookies
+        await session()
+        const privateFlow = await flow(await authorize({ prompt: 'consent' }), 'consent')
+        const invitation = cli(['user', 'invite', 'guest', 'guest@example.test'])
+        cookies = {}
+        await session()
+        await api('flows/' + privateFlow, undefined, 400)
+        await api(redeem, { token: invitation })
+        await session()
+        const guest = new Authenticator(issuer)
+        await api(reg + 'finish', guest.respond((await api(reg + 'options', {})).data))
+        await session()
+        await authenticate({}, {}, 200, guest)
+        callback(
+          await authorize({ prompt: 'none', id_token_hint: issued.data.id_token }),
+          'interaction_required',
+        )
+        await api('flows/' + privateFlow + '/consent', { allow: true }, 400)
+        const guestToken = (await exchange(callback(await authorize()), {}, clientSecret, 'post'))
+          .data
+        assert.equal((await info(guestToken.access_token)).data.email_verified, false)
+        assert.ok(cli(['user', 'list']).includes('guest'))
+        cli(['user', 'disable', 'guest'])
+        assert.equal((await info(guestToken.access_token)).status, 401)
+        callback(await authorize({ prompt: 'none' }), 'login_required')
+        cookies = adminCookies
+        assert.equal((await session()).login, 'admin')
+      }
+      if (run('client_auth')) {
+        const outdated = callback(await authorize())
+        cli(['client', 'set', 'rp', '--redirect', uri])
+        assert.equal(
+          (await exchange(outdated, {}, clientSecret, 'post')).data.error,
+          'invalid_grant',
+        )
+        const newCode = callback(await authorize())
+        const rotated = cli(['client', 'rotate-secret', 'rp'])
+        assert.equal(
+          (await exchange(newCode, {}, clientSecret, 'post')).data.error,
+          'invalid_client',
+        )
+        assert.equal((await exchange(newCode, {}, rotated, 'post')).data.error, 'invalid_grant')
+        assert.ok(!cli(['client', 'list']).includes(rotated))
+      }
+    }
+    assert.ok(
+      ![
+        token,
+        clientSecret,
+        issued.data.access_token,
+        issued.data.id_token,
+        params.state,
+        code,
+      ].some((v) => logs.includes(v)),
+    )
   }
-  assert.ok((await authorize({ redirect_uri: local, prompt: 'none' })).loc.startsWith(local + '?'))
-  for (const extra of [
-    { prompt: 'none login' },
-    { max_age: '-1' },
-    { code_challenge: null },
-    { code_challenge_method: null },
-    { code_challenge_method: 'plain' },
-    { code_challenge: 'wrong' },
-  ])
-    callback(await authorize(extra), 'invalid_request')
-  callback(await authorize({ scope: 'openid offline_access' }), 'invalid_scope')
-  const duplicate = await http('/authorize?' + new URLSearchParams(params) + '&client_id=rp')
-  assert.equal(duplicate.status, 400)
-  assert.equal(duplicate.loc, null)
-  const fid = await flow(await authorize({}, true), 'login')
-  await authenticate({ flow: fid }, { count: 1 })
-  const need = await flow(await http('/continue/' + fid), 'consent')
-  callback(await authorize({ prompt: 'none' }), 'consent_required')
-  callback(await consent(need, false), 'access_denied')
-  const small = callback(
-    await consent(await flow(await authorize({ scope: 'openid', nonce: null }), 'consent'), true),
-  )
-  const minimal = (await exchange(small)).data
-  const payload = JSON.parse(Buffer.from(minimal.id_token.split('.')[1], 'base64url'))
-  for (const k of ['nonce', 'email', 'name', 'preferred_username']) assert.ok(!(k in payload))
-  assert.deepEqual(Object.keys((await info(minimal.access_token)).data), ['sub'])
-  callback(await authorize({ prompt: 'none' }), 'consent_required')
-  const code = callback(await consent(await flow(await authorize(), 'consent'), true))
-  for (const extra of [
-    { code_verifier: 'b'.repeat(43) },
-    { code_verifier: null },
-    { redirect_uri: local },
-  ]) {
-    assert.equal((await exchange(code, extra)).data.error, 'invalid_grant')
+  if (group && run('passkeys', 'backoff_proxy')) {
+    await authenticate({}, { count: 1 })
+    await authenticate({ login: 'admin' }, { count: 2 })
   }
-  assert.equal((await exchange(code, { client_secret: clientSecret })).data.error, 'invalid_client')
-  assert.equal((await exchange(code, {}, clientSecret, 'post')).data.error, 'invalid_client')
-  const issued = await exchange(code)
-  assert.equal(issued.status, 200)
-  const kid = await verifyJwt(issued.data)
-  assert.equal((await exchange(code)).data.error, 'invalid_grant')
-  assert.equal((await info(issued.data.access_token)).status, 401)
-  console.error('PKCE, 동의, RS256 독립 검증, UserInfo 및 재사용 폐기 확인')
-  const expired = callback(await authorize())
-  db.exec('UPDATE authorization_codes SET expires=0 WHERE exchanged IS NULL')
-  assert.equal((await exchange(expired)).data.error, 'invalid_grant')
-  const concurrent = callback(await authorize({ prompt: 'none' }))
-  const results = await Promise.all([exchange(concurrent), exchange(concurrent)])
-  assert.deepEqual(results.map((x) => x.status).sort(), [200, 400])
-  assert.equal((await info(results.find((r) => r.status === 200).data.access_token)).status, 401)
-  assert.equal(
-    db.prepare("SELECT count(*) n FROM audit_events WHERE event='code-reuse'").get().n,
-    2,
-  )
-  await flow(await authorize({ max_age: 0 }), 'login')
-  await flow(await authorize({ prompt: 'login select_account consent' }), 'login')
-  callback(await authorize({ prompt: 'none', max_age: 0 }), 'login_required')
-  callback(await authorize({ prompt: 'none', id_token_hint: issued.data.id_token }))
-  callback(await authorize({ id_token_hint: issued.data.id_token + 'x' }), 'invalid_request')
-  cli([
-    'client',
-    'set',
-    'rp',
-    '--first-party',
-    'true',
-    '--skip-consent',
-    'true',
-    '--auth',
-    'client_secret_post',
-  ])
-  const postCode = callback(await authorize({ prompt: 'none' }))
-  assert.equal((await exchange(postCode)).data.error, 'invalid_client')
-  const next = cli(['key', 'rotate'])
-  assert.equal((await http('/jwks')).data.keys.length, 2)
-  cli(['key', 'rotate', '--activate', next])
-  cli(['key', 'rotate', '--remove', kid], false)
-  assert.equal(await verifyJwt((await exchange(postCode, {}, clientSecret, 'post')).data), next)
-  await flow(await authorize({ prompt: 'consent' }), 'consent')
-  console.error('동시 교환, prompt, 동의 생략, 키 중첩과 인증 방식 확인')
-  const oldCookies = { ...cookies }
-  const previousToken = (await exchange(callback(await authorize()), {}, clientSecret, 'post')).data
-  await authenticate({ login: 'admin' }, { count: 2, handle: null })
-  assert.ok(cookies['__Host-tkid'] !== oldCookies['__Host-tkid'])
-  assert.equal((await info(previousToken.access_token)).status, 401)
-  const adminCookies = { ...cookies }
-  cookies = oldCookies
-  assert.equal((await session()).login, null)
-  cookies = adminCookies
-  await session()
-  const privateFlow = await flow(await authorize({ prompt: 'consent' }), 'consent')
-  const invitation = cli(['user', 'invite', 'guest', 'guest@example.test'])
-  cookies = {}
-  await session()
-  await api('flows/' + privateFlow, undefined, 400)
-  await api(redeem, { token: invitation })
-  await session()
-  const guest = new Authenticator(issuer)
-  await api(reg + 'finish', guest.respond((await api(reg + 'options', {})).data))
-  await session()
-  await authenticate({}, {}, 200, guest)
-  callback(
-    await authorize({ prompt: 'none', id_token_hint: issued.data.id_token }),
-    'interaction_required',
-  )
-  await api('flows/' + privateFlow + '/consent', { allow: true }, 400)
-  const guestToken = (await exchange(callback(await authorize()), {}, clientSecret, 'post')).data
-  assert.equal((await info(guestToken.access_token)).data.email_verified, false)
-  cli(['user', 'disable', 'guest'])
-  assert.equal((await info(guestToken.access_token)).status, 401)
-  callback(await authorize({ prompt: 'none' }), 'login_required')
-  cookies = adminCookies
-  assert.equal((await session()).login, 'admin')
-  const outdated = callback(await authorize())
-  cli(['client', 'set', 'rp', '--redirect', uri])
-  assert.equal((await exchange(outdated, {}, clientSecret, 'post')).data.error, 'invalid_grant')
-  const newCode = callback(await authorize())
-  const rotated = cli(['client', 'rotate-secret', 'rp'])
-  assert.equal((await exchange(newCode, {}, clientSecret, 'post')).data.error, 'invalid_client')
-  assert.equal((await exchange(newCode, {}, rotated, 'post')).data.error, 'invalid_grant')
-  assert.ok(!cli(['client', 'list']).includes(rotated))
-  assert.ok(cli(['user', 'list']).includes('guest'))
-  console.error('세션 교체, 계정 분리, 초대·중지와 정책 변경 확인')
-  const stale = device.respond((await api(login + 'options', {})).data, { count: 3 })
-  await start('127.0.0.1')
-  assert.equal((await http('/')).status, 403)
-  for (const ip of ['bad', '192.0.2.1, 192.0.2.2']) {
-    assert.equal((await http('/', { headers: { 'cf-connecting-ip': ip } })).status, 403)
+  if (run('passkeys', 'backoff_proxy')) {
+    const stale = device.respond((await api(login + 'options', {})).data, { count: 3 })
+    await start('127.0.0.1')
+    assert.equal((await http('/')).status, 403)
+    for (const ip of ['bad', '192.0.2.1, 192.0.2.2']) {
+      assert.equal((await http('/', { headers: { 'cf-connecting-ip': ip } })).status, 403)
+    }
+    proxy = { 'cf-connecting-ip': '192.0.2.200' }
+    await api(login + 'finish', stale, 400)
+    if (run('passkeys')) {
+      let n = 0
+      for (const wrong of [
+        { origin: 'https://sub.op.example.test' },
+        { rp: 'example.test' },
+        { crossOrigin: true },
+        { uv: false },
+        { count: 1 },
+        { count: 2 },
+        { handle: Buffer.alloc(16).toString('base64url') },
+      ]) {
+        proxy = { 'cf-connecting-ip': '192.0.2.' + ++n }
+        await authenticate({}, { count: 3, ...wrong }, 400)
+      }
+      assert.equal(db.prepare('SELECT counter FROM passkeys').get().counter, 2)
+    }
+
+    if (run('backoff_proxy')) {
+      const blocked = await api(redeem, { token }, 429)
+      assert.ok(Number(blocked.headers.get('retry-after')) >= 1)
+      proxy = { 'cf-connecting-ip': '192.0.2.100' }
+      await api(redeem, { token }, 400)
+      await sleep(1050)
+      await api(redeem, { token }, 400)
+      assert.equal((await api(redeem, { token }, 429)).headers.get('retry-after'), '2')
+      await start('192.0.2.1')
+      assert.equal((await http('/')).status, 403)
+      await start()
+      await api(redeem, { token }, 400)
+      proxy = { 'cf-connecting-ip': '192.0.2.101', 'x-forwarded-for': '127.0.0.2' }
+      await api(redeem, { token }, 429)
+    }
   }
-  proxy = { 'cf-connecting-ip': '192.0.2.200' }
-  await api(login + 'finish', stale, 400)
-  let n = 0
-  for (const wrong of [
-    { origin: 'https://sub.op.example.test' },
-    { rp: 'example.test' },
-    { crossOrigin: true },
-    { uv: false },
-    { count: 1 },
-    { count: 2 },
-    { handle: Buffer.alloc(16).toString('base64url') },
-  ]) {
-    proxy = { 'cf-connecting-ip': '192.0.2.' + ++n }
-    await authenticate({}, { count: 3, ...wrong }, 400)
-  }
-  assert.equal(db.prepare('SELECT counter FROM passkeys').get().counter, 2)
-  const blocked = await api(redeem, { token }, 429)
-  assert.ok(Number(blocked.headers.get('retry-after')) >= 1)
-  proxy = { 'cf-connecting-ip': '192.0.2.100' }
-  await api(redeem, { token }, 400)
-  await sleep(1050)
-  await api(redeem, { token }, 400)
-  assert.equal((await api(redeem, { token }, 429)).headers.get('retry-after'), '2')
-  await start('192.0.2.1')
-  assert.equal((await http('/')).status, 403)
-  await start()
-  await api(redeem, { token }, 400)
-  proxy = { 'cf-connecting-ip': '192.0.2.101', 'x-forwarded-for': '127.0.0.2' }
-  await api(redeem, { token }, 429)
   await stop()
   writeFileSync(dir + '/wrong', Buffer.alloc(32, 7))
   env.TKID_ROOT_KEY_FILE = dir + '/wrong'
   cli(['user', 'list'], false)
-  assert.ok(
-    ![token, clientSecret, issued.data.access_token, issued.data.id_token, params.state, code].some(
-      (v) => logs.includes(v),
-    ),
-  )
-  console.error('로그인명, origin·RP ID·UV·카운터 거절, 백오프와 프록시 확인')
 } finally {
   await stop()
   db?.close()
