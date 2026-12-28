@@ -1,0 +1,103 @@
+use anyhow::{Result, ensure};
+use serde::Deserialize;
+use sqlx::{
+    SqlitePool,
+    sqlite::{SqliteConnectOptions, SqliteJournalMode},
+};
+use std::{
+    env, fs,
+    net::{IpAddr, SocketAddr},
+    os::unix::fs::DirBuilderExt,
+    path::PathBuf,
+    time::Duration,
+};
+use url::Url;
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub issuer: String,
+    pub listen: SocketAddr,
+    pub data_dir: PathBuf,
+    pub root_key_file: PathBuf,
+    pub trusted_proxies: Vec<IpAddr>,
+}
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            issuer: "https://tkid.krtokia.dev".into(),
+            listen: SocketAddr::from(([127, 0, 0, 1], 3000)),
+            data_dir: "/var/lib/tkid".into(),
+            root_key_file: "/etc/tkid/root.key".into(),
+            trusted_proxies: vec![],
+        }
+    }
+}
+impl Config {
+    pub fn load() -> Result<Self> {
+        let mut c: Self = match fs::read_to_string("config.toml") {
+            Ok(s) => toml::from_str(&s).map_err(|_| anyhow::anyhow!("invalid config.toml"))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(e) => return Err(e.into()),
+        };
+        for (name, v) in env::vars().filter(|(k, _)| k.starts_with("TKID_")) {
+            match name.as_str() {
+                "TKID_ISSUER" => c.issuer = v,
+                "TKID_LISTEN" => c.listen = v.parse()?,
+                "TKID_DATA_DIR" => c.data_dir = v.into(),
+                "TKID_ROOT_KEY_FILE" => c.root_key_file = v.into(),
+                "TKID_TRUSTED_PROXIES" => {
+                    c.trusted_proxies = if v.is_empty() {
+                        vec![]
+                    } else {
+                        v.split(',')
+                            .map(|x| x.trim().parse())
+                            .collect::<Result<_, _>>()?
+                    }
+                }
+                _ => anyhow::bail!("unknown TKID setting"),
+            }
+        }
+        let u = Url::parse(&c.issuer)?;
+        ensure!(
+            u.scheme() == "https"
+                && u.domain().is_some()
+                && u.origin().ascii_serialization() == c.issuer,
+            "issuer must be a canonical HTTPS origin"
+        );
+        Ok(c)
+    }
+    pub fn root(&self) -> Result<[u8; 32]> {
+        let file = self.root_key_file.canonicalize()?;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&self.data_dir)?;
+        ensure!(
+            !file.starts_with(self.data_dir.canonicalize()?),
+            "root key must be outside data directory"
+        );
+        fs::read(file)?
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("expected 32 raw bytes in root key file"))
+    }
+    pub async fn db(&self) -> Result<SqlitePool> {
+        let opts = SqliteConnectOptions::new()
+            .filename(self.data_dir.join("tkid.db"))
+            .create_if_missing(true)
+            .foreign_keys(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .busy_timeout(Duration::from_secs(5));
+        let db = SqlitePool::connect_with(opts).await?;
+        sqlx::migrate!().run(&db).await?;
+        sqlx::query("INSERT OR IGNORE INTO instance_state(id,issuer) VALUES(1,?)")
+            .bind(&self.issuer)
+            .execute(&db)
+            .await?;
+        let issuer: String = sqlx::query_scalar("SELECT issuer FROM instance_state")
+            .fetch_one(&db)
+            .await?;
+        ensure!(issuer == self.issuer, "issuer mismatch");
+        Ok(db)
+    }
+}

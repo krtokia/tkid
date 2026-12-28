@@ -1,0 +1,24 @@
+[package]
+name = "tkid"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101"
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+base64 = "0.22"
+clap = { version = "4", features = ["derive"] }
+openssl = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio","sqlite","migrate","macros"] }
+tokio = { version = "1", features = ["full"] }
+toml = "1"
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+webauthn-rs = { version = "0.6.3", features = ["conditional-ui","danger-credential-internals"] }
+
+[profile.dev]
+debug = 0

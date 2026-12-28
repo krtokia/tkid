@@ -1,0 +1,5 @@
+/target/
+/.cache/
+/config.toml
+/data/
+/ui/node_modules/

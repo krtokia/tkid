@@ -1,0 +1,47 @@
+mod cli;
+mod config;
+mod keys;
+use anyhow::{Context, Result, ensure};
+use config::Config;
+use keys::{digest, random};
+use serde_json::{Value, json};
+use sqlx::{Row, SqliteConnection, SqlitePool};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+}
+async fn audit(
+    db: &mut SqliteConnection,
+    actor: &str,
+    target: &str,
+    event: &str,
+    ok: bool,
+    rid: &str,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO audit_events(actor,target,event,result,at,request_id) VALUES(?,?,?,?,?,?)",
+    )
+    .bind(actor)
+    .bind(target)
+    .bind(event)
+    .bind(if ok { "ok" } else { "failed" })
+    .bind(now())
+    .bind(rid)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+#[tokio::main]
+async fn main() -> Result<()> {
+    use clap::Parser;
+    let args = cli::Args::parse();
+    let config = Config::load()?;
+    let root = config.root()?;
+    let db = config.db().await?;
+    cli::run(args, &db, &config, &root).await?;
+    Ok(())
+}
