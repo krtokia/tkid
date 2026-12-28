@@ -4,7 +4,7 @@ use rusqlite::{Connection, MAIN_DB, OpenFlags};
 use std::{
     fs::{self, File},
     io::{Read, Seek, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -89,7 +89,9 @@ fn sidecar(path: &Path) -> PathBuf {
 // Use a separate read connection so sqlite3_backup can read the WAL snapshot.
 pub async fn create(db: &mut SqliteConnection, c: &Config, root: &[u8], dest: &Path) -> Result<()> {
     fs::create_dir_all(dest)?;
-    let stage = tempfile::tempdir_in(dest)?;
+    let stage = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(dest)?;
     let copy = stage.path().join("tkid.db");
     let source =
         Connection::open_with_flags(c.data_dir.join("tkid.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
@@ -153,7 +155,8 @@ pub async fn restore(mut c: Config, root: &[u8], path: &Path) -> Result<()> {
     let live = c.data_dir.canonicalize()?;
     let parent = live.parent().context("invalid directory")?;
     let tmp = tempfile::Builder::new()
-        .prefix(".tkid-restore-")
+        .prefix("tkid-before-restore-")
+        .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in(parent)?;
     c.data_dir = tmp.path().to_owned();
     let _stage_lock = lock(tmp.path(), true)?;
@@ -183,13 +186,13 @@ pub async fn restore(mut c: Config, root: &[u8], path: &Path) -> Result<()> {
     tx.commit().await?;
     pool.close().await;
     check(tmp.path(), &c.issuer)?;
-    let old = parent.join(format!("tkid-before-restore-{}", uuid::Uuid::new_v4()));
-    fs::rename(&live, &old)?;
-    if let Err(e) = fs::rename(tmp.path(), &live) {
-        fs::rename(&old, &live)
-            .with_context(|| format!("recover previous data from {}", old.display()))?;
-        return Err(e.into());
-    }
+    // Both directories stay locked across the exchange. A crash cannot leave
+    // the configured path empty. Keep the previous data under the staging name.
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    File::open(tmp.path())?.sync_all()?;
+    renameat_with(CWD, tmp.path(), CWD, &live, RenameFlags::EXCHANGE)
+        .context("atomic directory exchange failed")?;
+    let old = tmp.keep();
     File::open(parent)?.sync_all()?;
     println!("기존 데이터 보관 위치 {}", old.display());
     Ok(())

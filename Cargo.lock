@@ -3450,6 +3450,7 @@ dependencies = [
  "jsonwebtoken",
  "openssl",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "sqlx",
