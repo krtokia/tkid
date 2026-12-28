@@ -1,1 +1,7 @@
-tkid는 개인이나 소규모 팀이 직접 운영하는 경량 OpenID Connect 인증 서버입니다. 패스키로 로그인하고 배경·색·글꼴·배치·문구를 설정으로 바꿀 수 있도록 설계합니다. Rust 서버에 Svelte 화면을 내장해 단일 바이너리와 Docker 이미지로 배포할 예정이며, 현재는 [설계 단계](docs/DESIGN.md)입니다.
+# tkid
+
+개인이나 소규모 팀을 위한 패스키 기반 OpenID Connect 서버입니다. Rust 바이너리 하나에 Svelte 화면과 SQLite 마이그레이션을 내장합니다.
+
+v0.1 1단계의 실행 방법과 로컬 시험 결과는 [구현 현황](docs/STATUS.md)에 정리했습니다. 배포 전 남은 작업과 이후 계획은 [설계서](docs/DESIGN.md)를 참고하세요.
+
+[MIT 라이선스](LICENSE)
