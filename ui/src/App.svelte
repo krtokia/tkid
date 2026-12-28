@@ -17,7 +17,7 @@
 
   async function api(url, data, method = 'POST') {
     const res = await fetch(
-      '/api/v1/' + url,
+      url === 'logout' ? '/logout' : '/api/v1/' + url,
       data === undefined
         ? {}
         : {
@@ -114,6 +114,16 @@
       error = e.message
       await start()
     } finally {
+      busy = false
+    }
+  }
+  async function logout() {
+    busy = true
+    try {
+      await api('logout', {})
+      location.replace('/')
+    } catch (e) {
+      error = e.message
       busy = false
     }
   }
@@ -259,6 +269,7 @@
           다시 인증
         </button>
       {/if}
+      <button class="text" disabled={busy} onclick={logout}>로그아웃</button>
     {:else if stage === 'done'}
       <h1>로그인 완료</h1>
       <a href="/account">내 패스키 관리</a>

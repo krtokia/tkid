@@ -26,6 +26,7 @@ rp_tests!(
     claims,
     prompt,
     passkeys,
+    logout,
     account_keys,
     user_enroll,
     session_csrf,

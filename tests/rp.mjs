@@ -257,6 +257,25 @@ try {
   cli(['init', 'other', 'a@example.test'], false)
   cli(['user', 'disable', 'admin'], false)
   cli(['user', 'verify-email', 'admin', '--evidence', 'fixture'])
+  if (group === 'logout') {
+    await authenticate()
+    const code = callback(await consent(await flow(await authorize(), 'consent'), true))
+    const access = (await exchange(code)).data.access_token
+    const old = { ...cookies }
+    const headers = { origin: issuer, 'content-type': 'application/json' }
+    assert.equal((await http('/logout', { method: 'POST', headers })).status, 403)
+    assert.equal((await session()).login, 'admin')
+    const out = await http('/logout', {
+      method: 'POST',
+      headers: { ...headers, 'x-csrf-token': csrf },
+    })
+    assert.equal(out.status, 200)
+    assert.equal(out.headers.getSetCookie().filter((h) => h.includes('Max-Age=0')).length, 2)
+    assert.equal(db.prepare('SELECT count(*) n FROM sessions WHERE user_id IS NOT NULL').get().n, 0)
+    assert.equal((await info(access)).status, 401)
+    cookies = old
+    assert.equal((await session()).login, null)
+  }
   if (group === 'account_keys') {
     const second = new Authenticator(issuer)
     await api(reg + 'options', {}, 400)

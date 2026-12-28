@@ -146,7 +146,7 @@ async fn guard(a: App, peer: IpAddr, mut req: Request, next: Next, rid: &str) ->
     let csrf = B64.encode(keys::mac(&a.root, &format!("csrf:{binding}:{sid}"))?);
     let path = req.uri().path().to_owned();
     let browser = path == "/authorize" || path == "/api/v1/session";
-    if path.starts_with("/api/v1/")
+    if (path.starts_with("/api/v1/") || path == "/logout")
         && req.method() != Method::GET
         && req.method() != Method::HEAD
         && (fresh
@@ -258,6 +258,30 @@ async fn info(State(a): State<App>, axum::Extension(b): axum::Extension<Browser>
     .into_response())
 }
 
+async fn logout(State(a): State<App>, axum::Extension(b): axum::Extension<Browser>) -> Reply {
+    let mut tx = a.pool.begin_with("BEGIN IMMEDIATE").await?;
+    let user = session(&mut tx, &b).await?.context("login")?;
+    for sql in [
+        "DELETE FROM auth_requests WHERE session=?",
+        "DELETE FROM access_tokens WHERE session=?",
+        "DELETE FROM authorization_codes WHERE session=?",
+        "DELETE FROM sessions WHERE hash=?",
+    ] {
+        sqlx::query(sql).bind(&b.sid).execute(&mut *tx).await?;
+    }
+    let uid = user.get("id");
+    audit(&mut tx, uid, uid, "logout", true, &b.rid).await?;
+    tx.commit().await?;
+    let mut r = Json(json!({"ok":true})).into_response();
+    for name in ["tkid", "tkid-browser"] {
+        r.headers_mut().append(
+            header::SET_COOKIE,
+            format!("__Host-{name}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0").parse()?,
+        );
+    }
+    Ok(r)
+}
+
 pub fn page() -> Html<&'static str> {
     Html(include_str!("../ui/dist/index.html"))
 }
@@ -291,6 +315,7 @@ pub async fn serve(c: Config, pool: SqlitePool, root: [u8; 32]) -> Result<()> {
     });
     let app = Router::new()
         .route("/", get(|| async { page() }))
+        .route("/logout", post(logout))
         .route("/account", get(|| async { page() }))
         .route("/api/v1/passkeys", get(p::account))
         .route(
