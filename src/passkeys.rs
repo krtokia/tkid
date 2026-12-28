@@ -147,7 +147,7 @@ pub async fn register(
         Uuid::parse_str(row.get("user_id"))?,
         row.get("login"),
         row.get("name"),
-        Some(ids.into_iter().map(Into::into).collect()),
+        Some(ids),
     )?;
     let mut v = serde_json::to_value(opts)?;
     let selection = &mut v["publicKey"]["authenticatorSelection"];

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { createPublicKey, verify } from 'node:crypto'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createServer } from 'node:net'
 import { once } from 'node:events'
@@ -295,7 +295,8 @@ try {
     await authenticate({}, {}, 200, viewer)
     assert.equal((await http(preview)).status, 403)
     await api('theme?theme=default', undefined, 403)
-    assert.equal((await http('/themes/' + id + '/style.css')).status, 400)
+    db.exec("UPDATE instance_state SET theme='default'")
+    assert.equal((await http('/themes/' + id + '/style.css')).status, 403)
   }
   if (group === 'backup_restore') {
     await authenticate()
@@ -330,6 +331,20 @@ try {
     assert.equal(result.status, 200)
     await verifyJwt(result.data)
     await stop()
+    db.close()
+    db = null
+    writeFileSync(env.TKID_DATA_DIR + '/sentinel', 'previous')
+    cli(['restore', archive])
+    const oldDirs = readdirSync(dir).filter((s) => s.startsWith('tkid-before-restore-'))
+    assert.equal(oldDirs.length, 2)
+    assert.ok(
+      oldDirs.some(
+        (d) =>
+          readdirSync(dir + '/' + d).includes('sentinel') &&
+          readFileSync(dir + '/' + d + '/sentinel', 'utf8') === 'previous',
+      ),
+    )
+    assert.ok(!readdirSync(env.TKID_DATA_DIR).includes('sentinel'))
     writeFileSync(archive + '.sha256', 'invalid')
     cli(['restore', archive], false)
   }
@@ -365,6 +380,8 @@ try {
     await authenticate({ login: 'admin' })
     await api(reg + 'finish', second.respond((await api(reg + 'options', {})).data))
     assert.equal((await api('passkeys')).data.items.length, 2)
+    await api(reg + 'finish', second.respond((await api(reg + 'options', {})).data), 400)
+    await start()
     await authenticate({}, {}, 200, second)
     const keyPath = 'passkeys/' + second.raw.toString('base64url')
     await api(keyPath, { name: 'Phone' }, 200, {}, 'PATCH')
@@ -390,6 +407,13 @@ try {
     await authenticate({}, {}, 400, second)
   }
   if (group === 'user_enroll') {
+    const cancelled = cli(['user', 'enroll', 'admin'])
+    await api(redeem, { token: cancelled })
+    await session()
+    const pending = (await api(reg + 'options', {})).data
+    cli(['user', 'enroll', 'admin'])
+    await api(reg + 'finish', new Authenticator(issuer).respond(pending), 400)
+    await start()
     for (const replace of [false, true]) {
       const newDevice = new Authenticator(issuer)
       const grant = cli(['user', 'enroll', 'admin', ...(replace ? ['--revoke-others'] : [])])
