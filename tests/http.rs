@@ -26,6 +26,8 @@ rp_tests!(
     claims,
     prompt,
     passkeys,
+    account_keys,
+    user_enroll,
     session_csrf,
     backoff_proxy
 );

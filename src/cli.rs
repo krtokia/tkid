@@ -31,6 +31,14 @@ pub struct Person {
 #[derive(Subcommand)]
 pub enum User {
     Invite(Person),
+    Passkeys {
+        login: String,
+    },
+    Enroll {
+        login: String,
+        #[arg(long)]
+        revoke_others: bool,
+    },
     List,
     Disable {
         login: String,
@@ -273,6 +281,47 @@ pub async fn run(args: Args, pool: &SqlitePool, c: &Config, root: &[u8]) -> Resu
                 let login = p.login.clone();
                 output = Some(enroll(db, p, false).await?);
                 ("invite", login)
+            }
+            User::Passkeys { login } => {
+                let uid: String = sqlx::query_scalar("SELECT id FROM users WHERE login=?")
+                    .bind(login)
+                    .fetch_one(&mut *db)
+                    .await?;
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&passkeys::list(db, &uid).await?)?
+                );
+                return Ok(());
+            }
+            User::Enroll {
+                login,
+                revoke_others,
+            } => {
+                // A reissue cancels any unfinished enrollment, including its limited session.
+                let uid: String =
+                    sqlx::query_scalar("SELECT id FROM users WHERE login=? AND active")
+                        .bind(&login)
+                        .fetch_one(&mut *db)
+                        .await?;
+                sqlx::query("DELETE FROM sessions WHERE enrollment IN (SELECT hash FROM enrollments WHERE user_id=?)")
+                    .bind(&uid).execute(&mut *db).await?;
+                sqlx::query("DELETE FROM enrollments WHERE user_id=?")
+                    .bind(&uid)
+                    .execute(&mut *db)
+                    .await?;
+                let token = random()?;
+                sqlx::query("INSERT INTO enrollments(hash,user_id,login,email,name,admin,generation,expires,existing_user,revoke_others)
+                  SELECT ?,u.id,u.login,u.email,u.name,0,i.generation,?,1,? FROM users u,instance_state i WHERE u.id=?")
+                  .bind(digest("enroll",&token)).bind(now()+600).bind(revoke_others).bind(uid).execute(&mut *db).await?;
+                output = Some(token);
+                (
+                    if revoke_others {
+                        "enroll-replace"
+                    } else {
+                        "enroll"
+                    },
+                    login,
+                )
             }
             User::List => {
                 for r in sqlx::query(

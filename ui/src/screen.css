@@ -135,3 +135,8 @@ li {
   color: var(--error);
   margin: var(--gap) 0 0;
 }
+article {
+  padding: 1.25rem 0;
+  border-top: 1px solid var(--line);
+  margin-top: 1rem;
+}

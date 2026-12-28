@@ -107,13 +107,24 @@ pub async fn redeem(
     Ok(response(&raw))
 }
 
+fn recent(user: &sqlx::sqlite::SqliteRow) -> bool {
+    user.get::<&str, _>("method") == "passkey"
+        && (0..300).contains(&(now() - user.get::<i64, _>("auth_time")))
+}
+
 async fn enrollment(db: &mut SqliteConnection, b: &Browser) -> Result<sqlx::sqlite::SqliteRow> {
+    if let Some(user) = session(db, b).await? {
+        ensure!(recent(&user), "reauthenticate");
+        return Ok(sqlx::query("SELECT id user_id,login,name,0 admin,1 existing_user,0 revoke_others,1 self_service FROM users WHERE id=?")
+            .bind(user.get::<&str,_>("id")).fetch_one(db).await?);
+    }
     Ok(sqlx::query(
-        "SELECT e.*
+        "SELECT e.*,0 self_service
          FROM sessions s
          JOIN enrollments e ON e.hash=s.enrollment
          JOIN instance_state i ON i.generation=e.generation
-         WHERE s.hash=? AND s.revoked IS NULL AND e.expires>? AND i.initialized!=e.admin",
+         WHERE s.hash=? AND s.revoked IS NULL AND e.expires>? AND i.initialized!=e.admin
+         AND (NOT e.existing_user OR EXISTS (SELECT 1 FROM users WHERE id=e.user_id AND active))",
     )
     .bind(&b.sid)
     .bind(now())
@@ -128,11 +139,15 @@ pub async fn register(
 ) -> Reply {
     let mut db = a.pool.acquire().await?;
     let row = enrollment(&mut db, &b).await?;
+    let ids: Vec<Vec<u8>> = sqlx::query_scalar("SELECT credential FROM passkeys WHERE user_id=?")
+        .bind(row.get::<&str, _>("user_id"))
+        .fetch_all(&mut *db)
+        .await?;
     let (opts, state) = a.wa.start_passkey_registration(
         Uuid::parse_str(row.get("user_id"))?,
         row.get("login"),
         row.get("name"),
-        None,
+        Some(ids.into_iter().map(Into::into).collect()),
     )?;
     let mut v = serde_json::to_value(opts)?;
     let selection = &mut v["publicKey"]["authenticatorSelection"];
@@ -190,28 +205,50 @@ pub async fn registered(
         .fetch_one(&mut *tx)
         .await?;
     }
-    sqlx::query("INSERT INTO users(id,login,email,name,admin) VALUES(?,?,?,?,?)")
-        .bind(uid)
-        .bind(r.get::<&str, _>("login"))
-        .bind(r.get::<&str, _>("email"))
-        .bind(r.get::<&str, _>("name"))
-        .bind(r.get::<bool, _>("admin"))
-        .execute(&mut *tx)
-        .await?;
+    if !r.get::<bool, _>("existing_user") {
+        sqlx::query("INSERT INTO users(id,login,email,name,admin) VALUES(?,?,?,?,?)")
+            .bind(uid)
+            .bind(r.get::<&str, _>("login"))
+            .bind(r.get::<&str, _>("email"))
+            .bind(r.get::<&str, _>("name"))
+            .bind(r.get::<bool, _>("admin"))
+            .execute(&mut *tx)
+            .await?;
+    }
     sqlx::query(
-        "INSERT INTO passkeys(credential,user_id,data,counter)
-         VALUES(?,?,?,?)",
+        "INSERT INTO passkeys(credential,user_id,data,counter,created)
+         VALUES(?,?,?,?,?)",
     )
     .bind(cred.cred_id.as_slice())
     .bind(uid)
     .bind(serde_json::to_string(&key)?)
     .bind(i64::from(cred.counter))
+    .bind(now())
     .execute(&mut *tx)
     .await?;
-    revoke(&mut tx, &b).await?;
+    if r.get::<bool, _>("revoke_others") {
+        sqlx::query("DELETE FROM passkeys WHERE user_id=? AND credential<>?")
+            .bind(uid)
+            .bind(cred.cred_id.as_slice())
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE users SET generation=generation+1 WHERE id=?")
+            .bind(uid)
+            .execute(&mut *tx)
+            .await?;
+        audit(&mut tx, uid, uid, "revoke-other-passkeys", true, &b.rid).await?;
+    }
+    let keep = r.get::<bool, _>("self_service");
+    if !keep {
+        revoke(&mut tx, &b).await?;
+    }
     audit(&mut tx, uid, uid, "register", true, &b.rid).await?;
     tx.commit().await?;
-    Ok(response(""))
+    Ok(if keep {
+        Json(json!({"ok":true})).into_response()
+    } else {
+        response("")
+    })
 }
 
 async fn revoke(db: &mut SqliteConnection, b: &Browser) -> Result<()> {
@@ -313,6 +350,9 @@ pub async fn authenticated(
     let mut key: Passkey = serde_json::from_str(r.get("data"))?;
     let result =
         a.wa.finish_discoverable_authentication_v2(&assertion, state, &key)?;
+    if !result.user_verified() {
+        return Err(anyhow::anyhow!("user verification").into());
+    }
     key.update_credential(&result).context("credential")?;
     let n = i64::from(result.counter());
     let mut tx = a.pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -366,4 +406,74 @@ pub async fn authenticated(
     audit(&mut tx, uid, uid, "login", true, &b.rid).await?;
     tx.commit().await?;
     Ok(response(&raw))
+}
+
+pub async fn list(db: &mut SqliteConnection, uid: &str) -> Result<Vec<Value>> {
+    Ok(sqlx::query("SELECT credential,nickname,created,last_used FROM passkeys WHERE user_id=? ORDER BY created,rowid")
+        .bind(uid).fetch_all(db).await?.iter().map(|r|json!({
+            "id":B64.encode(r.get::<&[u8],_>("credential")),
+            "name":r.get::<&str,_>("nickname"),
+            "created":r.get::<Option<i64>,_>("created"),
+            "last_used":r.get::<Option<i64>,_>("last_used")
+        })).collect())
+}
+
+pub async fn account(State(a): State<App>, Extension(b): Extension<Browser>) -> Reply {
+    let mut db = a.pool.acquire().await?;
+    let user = session(&mut db, &b).await?.context("login")?;
+    let items = list(&mut db, user.get("id")).await?;
+    Ok(Json(json!({"recent":recent(&user),"items":items})).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct Rename {
+    name: String,
+}
+
+pub async fn rename(
+    State(a): State<App>,
+    Extension(b): Extension<Browser>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    Json(p): Json<Rename>,
+) -> Reply {
+    change(&a, &b, &id, Some(p.name.trim())).await
+}
+
+pub async fn delete(
+    State(a): State<App>,
+    Extension(b): Extension<Browser>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Reply {
+    change(&a, &b, &id, None).await
+}
+
+async fn change(a: &App, b: &Browser, id: &str, name: Option<&str>) -> Reply {
+    let mut tx = a.pool.begin_with("BEGIN IMMEDIATE").await?;
+    let user = session(&mut tx, b).await?.context("login")?;
+    let uid: &str = user.get("id");
+    let credential = B64.decode(id)?;
+    let event = if let Some(name) = name {
+        if !(1..=48).contains(&name.chars().count()) || name.chars().any(char::is_control) {
+            return Err(anyhow::anyhow!("name").into());
+        }
+        sqlx::query(
+            "UPDATE passkeys SET nickname=? WHERE credential=? AND user_id=? RETURNING user_id",
+        )
+        .bind(name)
+        .bind(credential)
+        .bind(uid)
+        .fetch_one(&mut *tx)
+        .await?;
+        "passkey-rename"
+    } else {
+        if !recent(&user) {
+            return Err(anyhow::anyhow!("reauthenticate").into());
+        }
+        sqlx::query("DELETE FROM passkeys WHERE credential=? AND user_id=? AND (SELECT count(*) FROM passkeys WHERE user_id=?)>1 RETURNING user_id")
+            .bind(credential).bind(uid).bind(uid).fetch_one(&mut *tx).await?;
+        "passkey-delete"
+    };
+    audit(&mut tx, uid, id, event, true, &b.rid).await?;
+    tx.commit().await?;
+    Ok(Json(json!({"ok":true})).into_response())
 }

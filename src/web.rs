@@ -228,7 +228,7 @@ async fn guard(a: App, peer: IpAddr, mut req: Request, next: Next, rid: &str) ->
 pub async fn session(db: &mut SqliteConnection, b: &Browser) -> Result<Option<SqliteRow>> {
     let t = now();
     let user = sqlx::query(
-        "SELECT u.*,s.auth_time
+        "SELECT u.*,s.auth_time,s.method
          FROM sessions s
          JOIN users u ON u.id=s.user_id
          WHERE s.hash=? AND s.revoked IS NULL AND s.expires>? AND s.touched>? AND
@@ -291,6 +291,12 @@ pub async fn serve(c: Config, pool: SqlitePool, root: [u8; 32]) -> Result<()> {
     });
     let app = Router::new()
         .route("/", get(|| async { page() }))
+        .route("/account", get(|| async { page() }))
+        .route("/api/v1/passkeys", get(p::account))
+        .route(
+            "/api/v1/passkeys/{id}",
+            axum::routing::delete(p::delete).patch(p::rename),
+        )
         .route("/enroll", get(|| async { page() }))
         .route("/flow/{id}", get(|| async { page() }))
         .route(

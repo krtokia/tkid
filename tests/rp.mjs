@@ -91,13 +91,13 @@ async function session() {
   csrf = r.data.csrf
   return r.data
 }
-async function api(path, body, expected = 200, headers = {}) {
+async function api(path, body, expected = 200, headers = {}, method = 'POST') {
   const r = await http(
     '/api/v1/' + path,
     body === undefined
       ? {}
       : {
-          method: 'POST',
+          method,
           headers: {
             origin: issuer,
             'x-csrf-token': csrf,
@@ -257,6 +257,60 @@ try {
   cli(['init', 'other', 'a@example.test'], false)
   cli(['user', 'disable', 'admin'], false)
   cli(['user', 'verify-email', 'admin', '--evidence', 'fixture'])
+  if (group === 'account_keys') {
+    const second = new Authenticator(issuer)
+    await api(reg + 'options', {}, 400)
+    await authenticate()
+    const options = (await api(reg + 'options', {})).data
+    assert.equal(options.publicKey.excludeCredentials[0].id, device.raw.toString('base64url'))
+    db.exec('UPDATE sessions SET auth_time=auth_time-301')
+    await api(reg + 'options', {}, 400)
+    await api(reg + 'finish', second.respond(options), 400)
+    await start()
+    await authenticate({ login: 'admin' })
+    await api(reg + 'finish', second.respond((await api(reg + 'options', {})).data))
+    assert.equal((await api('passkeys')).data.items.length, 2)
+    await authenticate({}, {}, 200, second)
+    const keyPath = 'passkeys/' + second.raw.toString('base64url')
+    await api(keyPath, { name: 'Phone' }, 200, {}, 'PATCH')
+    assert.ok(cli(['user', 'passkeys', 'admin']).includes('Phone'))
+    const saved = { ...cookies }
+    cookies = {}
+    await session()
+    await api(redeem, { token: cli(['user', 'invite', 'other', 'other@example.test']) })
+    await session()
+    const guest = new Authenticator(issuer)
+    await api(reg + 'finish', guest.respond((await api(reg + 'options', {})).data))
+    await session()
+    await authenticate({}, {}, 200, guest)
+    await api(keyPath, { name: 'other' }, 400, {}, 'PATCH')
+    await api(keyPath, {}, 400, {}, 'DELETE')
+    cookies = saved
+    await session()
+    db.exec('UPDATE sessions SET auth_time=auth_time-301')
+    await api(keyPath, {}, 400, {}, 'DELETE')
+    await authenticate()
+    await api(keyPath, {}, 200, {}, 'DELETE')
+    await api('passkeys/' + device.raw.toString('base64url'), {}, 400, {}, 'DELETE')
+    await authenticate({}, {}, 400, second)
+  }
+  if (group === 'user_enroll') {
+    for (const replace of [false, true]) {
+      const newDevice = new Authenticator(issuer)
+      const grant = cli(['user', 'enroll', 'admin', ...(replace ? ['--revoke-others'] : [])])
+      await api(redeem, { token: grant })
+      await session()
+      await api('passkeys', undefined, 400)
+      assert.equal(JSON.parse(cli(['user', 'passkeys', 'admin'])).length, replace ? 2 : 1)
+      await api(reg + 'finish', newDevice.respond((await api(reg + 'options', {})).data))
+      await session()
+      await authenticate({}, {}, 200, newDevice)
+      assert.equal((await api('passkeys')).data.items.length, replace ? 1 : 2)
+      await api(redeem, { token: grant }, 400)
+      await start()
+      await authenticate({}, {}, replace ? 400 : 200)
+    }
+  }
   if (
     run(
       'oidc_flow',

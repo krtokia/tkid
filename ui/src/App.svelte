@@ -10,17 +10,18 @@
     error = $state(''),
     busy = $state(false),
     named = $state(false)
+  let account = $state({ items: [] })
   let controller
   const path = location.pathname
   const id = path.startsWith('/flow/') ? path.split('/')[2] : null
 
-  async function api(url, data) {
+  async function api(url, data, method = 'POST') {
     const res = await fetch(
       '/api/v1/' + url,
       data === undefined
         ? {}
         : {
-            method: 'POST',
+            method,
             headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrf },
             body: JSON.stringify(data),
           },
@@ -41,7 +42,10 @@
         if (['authenticated', 'allowed', 'denied'].includes(flow.stage)) return proceed()
         stage = flow.stage
       } else if (path === '/enroll') stage = 'enroll'
-      else if (path === '/') stage = 'login'
+      else if (path === '/account' && session.login) {
+        account = await api('passkeys')
+        stage = 'account'
+      } else if (path === '/' || path === '/account') stage = 'login'
       else stage = 'error'
       if (
         stage === 'login' &&
@@ -64,11 +68,11 @@
     location.replace('/continue/' + id)
   }
 
-  async function authenticate(conditional = false, useLogin = false) {
+  async function authenticate(conditional = false, useLogin = false, add = false) {
     controller?.abort()
     controller = new AbortController()
     const signal = controller.signal
-    const create = stage === 'register'
+    const create = add || stage === 'register'
     const endpoint = create ? 'passkeys/register/' : 'login/passkey/'
     if (!conditional) {
       busy = true
@@ -81,6 +85,7 @@
       if (signal.aborted) return
       busy = true
       await api(endpoint + 'finish', result)
+      if (path === '/account') return await start()
       if (create) {
         location.replace('/')
         return
@@ -88,10 +93,28 @@
       if (id) return proceed()
       stage = 'done'
     } catch (e) {
+      if (add) await start()
       if (!conditional && !signal.aborted)
         error = e.name === 'Error' ? e.message : '패스키를 사용할 수 없거나 인증이 취소되었습니다.'
     } finally {
       if (!signal.aborted) busy = false
+    }
+  }
+  function date(t) {
+    return t ? new Date(t * 1000).toLocaleDateString() : '—'
+  }
+  async function changeKey(item, remove) {
+    if (remove && !confirm(item.name + ' 패스키를 삭제할까요?')) return
+    busy = true
+    error = ''
+    try {
+      await api('passkeys/' + item.id, { name: item.name }, remove ? 'DELETE' : 'PATCH')
+      account = await api('passkeys')
+    } catch (e) {
+      error = e.message
+      await start()
+    } finally {
+      busy = false
     }
   }
   async function redeem() {
@@ -196,9 +219,49 @@
         <button class="secondary" disabled={busy} onclick={() => decide(false)}>거절</button>
         <button disabled={busy} onclick={() => decide(true)}>허용</button>
       </div>
+    {:else if stage === 'account'}
+      <h1>{session.login}의 패스키</h1>
+      {#each account.items as item (item.id)}
+        <article>
+          <label>이름<input bind:value={item.name} maxlength="48" /></label>
+          <p>만든 날 {date(item.created)} · 마지막 사용 {date(item.last_used)}</p>
+          <div class="actions">
+            <button
+              class="secondary"
+              disabled={busy || !item.name.trim()}
+              onclick={() => changeKey(item, false)}
+            >
+              이름 저장
+            </button>
+            <button
+              class="secondary"
+              disabled={busy || !account.recent || account.items.length === 1}
+              onclick={() => changeKey(item, true)}
+            >
+              삭제
+            </button>
+          </div>
+        </article>
+      {/each}
+      {#if account.recent}
+        <button disabled={busy} onclick={() => authenticate(false, false, true)}>
+          패스키 추가
+        </button>
+      {:else}
+        <p>추가하거나 삭제하려면 다시 인증하세요.</p>
+        <button
+          disabled={busy}
+          onclick={() => {
+            login = session.login
+            authenticate(false, true)
+          }}
+        >
+          다시 인증
+        </button>
+      {/if}
     {:else if stage === 'done'}
       <h1>로그인 완료</h1>
-      <p>이 창을 닫아도 됩니다.</p>
+      <a href="/account">내 패스키 관리</a>
     {:else}
       <h1>요청을 처리할 수 없습니다</h1>
       <p>요청이 잘못되었거나 만료되었습니다. 사용하던 앱에서 다시 시작하세요.</p>
