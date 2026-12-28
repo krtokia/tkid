@@ -243,12 +243,12 @@ pub async fn serve(c: Config, pool: SqlitePool, root: [u8; 32]) -> Result<()> {
         slots: Semaphore::new(16),
     });
     let app = Router::new()
-        .route("/", get(async { page() }))
-        .route("/enroll", get(async { page() }))
-        .route("/flow/{id}", get(async { page() }))
+        .route("/", get(|| async { page() }))
+        .route("/enroll", get(|| async { page() }))
+        .route("/flow/{id}", get(|| async { page() }))
         .route(
             "/app.js",
-            get(async {
+            get(|| async {
                 (
                     [("content-type", "text/javascript")],
                     include_str!("../ui/dist/app.js"),
@@ -257,7 +257,7 @@ pub async fn serve(c: Config, pool: SqlitePool, root: [u8; 32]) -> Result<()> {
         )
         .route(
             "/app.css",
-            get(async {
+            get(|| async {
                 (
                     [("content-type", "text/css")],
                     include_str!("../ui/dist/app.css"),

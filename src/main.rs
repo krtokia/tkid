@@ -1,9 +1,9 @@
-mod web;
-mod passkeys;
-mod oidc;
 mod cli;
 mod config;
 mod keys;
+mod oidc;
+mod passkeys;
+mod web;
 use anyhow::{Context, Result, ensure};
 use config::Config;
 use keys::{digest, random};
@@ -45,8 +45,10 @@ async fn main() -> Result<()> {
     let config = Config::load()?;
     let root = config.root()?;
     let db = config.db().await?;
-    let serve = matches!(args.cmd,cli::Command::Serve);
+    let serve = matches!(args.cmd, cli::Command::Serve);
     cli::run(args, &db, &config, &root).await?;
-    if serve { web::serve(config,db,root).await?; }
+    if serve {
+        web::serve(config, db, root).await?;
+    }
     Ok(())
 }
