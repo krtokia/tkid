@@ -5,6 +5,9 @@
 !rust-toolchain.toml
 !src/
 !src/**
+!docs/AI-THEME-GUIDE.md
+!docs/AI-IMAGE-GUIDE.md
+!docs/img/*.png
 !migrations/
 !migrations/**
 !ui/

@@ -247,6 +247,37 @@ try {
   }
   cli(['client', 'set', 'rp', '--skip-consent', 'true'], false)
   await start()
+  if (run('themes')) {
+    // AI 용 테마 안내서는 로그인 없이 공개
+    const guide = await http('/docs/theme.md')
+    assert.equal(guide.status, 200)
+    assert.ok(guide.headers.get('content-type').startsWith('text/markdown'))
+    assert.ok(guide.data.includes('schema_version = 2'))
+    const llms = await http('/llms.txt')
+    assert.equal(llms.status, 200)
+    assert.ok(llms.data.includes('/docs/theme.md'))
+    assert.ok(llms.data.includes('/docs/image.md'))
+    assert.ok(guide.data.includes('/docs/image.md'))
+    const images = await http('/docs/image.md')
+    assert.equal(images.status, 200)
+    assert.match(images.headers.get('content-type'), /^text\/markdown\b/)
+    assert.ok(images.data.includes('/docs/theme.md'))
+    const paths = new Set(images.data.match(/\/docs\/img\/[a-z0-9-]+\.png/g))
+    assert.equal(paths.size, 9)
+    let bytes = 0
+    for (const path of paths) {
+      const png = await fetch('http://' + listen + path, { redirect: 'manual' })
+      assert.equal(png.status, 200, path)
+      assert.equal(png.headers.get('content-type'), 'image/png')
+      const body = Buffer.from(await png.arrayBuffer())
+      assert.deepEqual(body, readFileSync('.' + path))
+      assert.ok(body.length <= 320 * 1024)
+      bytes += body.length
+    }
+    assert.ok(bytes <= 2 * 1024 * 1024)
+    for (const name of ['unknown.png', 'nested/center-map.png', '..%2Ftheme.md'])
+      assert.equal((await http('/docs/img/' + name)).status, 404)
+  }
   await session()
   assert.match((await http('/')).headers.get('content-security-policy'), /frame-ancestors 'none'/)
   await api(redeem, { token }, 403, { origin: 'https://bad.test' })
@@ -261,14 +292,6 @@ try {
   cli(['user', 'disable', 'admin'], false)
   cli(['user', 'verify-email', 'admin', '--evidence', 'fixture'])
   if (group === 'themes') {
-    // AI 용 테마 안내서는 로그인 없이 공개
-    const guide = await http('/docs/theme.md')
-    assert.equal(guide.status, 200)
-    assert.ok(guide.headers.get('content-type').startsWith('text/markdown'))
-    assert.ok(guide.data.includes('schema_version = 2'))
-    const llms = await http('/llms.txt')
-    assert.equal(llms.status, 200)
-    assert.ok(llms.data.includes('/docs/theme.md'))
     const preview = '/admin/preview?theme=default&screen=login&mode=light'
     assert.equal((await http(preview)).status, 403)
     const editor = 'admin/themes'

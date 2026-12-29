@@ -12,6 +12,8 @@ RUN rustc --version
 COPY Cargo.toml Cargo.lock build.rs ./
 COPY migrations/ migrations/
 COPY src/ src/
+COPY docs/AI-THEME-GUIDE.md docs/AI-IMAGE-GUIDE.md docs/
+COPY docs/img/ docs/img/
 COPY --from=ui /ui/dist ui/dist
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \

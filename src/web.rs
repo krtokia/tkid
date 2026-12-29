@@ -1,7 +1,7 @@
 use super::*;
 use axum::{
     Json, Router,
-    extract::{ConnectInfo, DefaultBodyLimit, Request, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Path, Request, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
@@ -319,7 +319,24 @@ async fn logout(State(a): State<App>, axum::Extension(b): axum::Extension<Browse
 
 /// AI 가 테마를 만들 때 읽는 공개 안내서(서버 버전과 함께 배포)
 const THEME_GUIDE: &str = include_str!("../docs/AI-THEME-GUIDE.md");
-const LLMS: &str = "# tkid\n\n> 패스키 전용 OpenID Connect 로그인 서버. 로그인 화면은 theme.toml 로 꾸민다.\n\n- [테마 작성 안내(AI용)](/docs/theme.md): theme.toml 스키마 v2, 허용 값, 색 대비 규칙, 움직임 프리셋, 자산·tar 형식, 예시\n- [OpenID 설정](/.well-known/openid-configuration)\n";
+const IMAGE_GUIDE: &str = include_str!("../docs/AI-IMAGE-GUIDE.md");
+const LLMS: &str = "# tkid\n\n> 패스키 전용 OpenID Connect 로그인 서버. 로그인 화면은 theme.toml 로 꾸민다.\n\n- [테마 작성 안내(AI용)](/docs/theme.md): theme.toml 스키마 v2, 허용 값, 색 대비 규칙, 움직임 프리셋, 자산·tar 형식, 예시\n- [배경 그림 참고서](/docs/image.md): 배치별 안전 영역, 실제 화면과 캔버스 지도, 이미지 AI 프롬프트\n- [OpenID 설정](/.well-known/openid-configuration)\n";
+
+async fn guide_image(Path(name): Path<String>) -> Response {
+    let png: &[u8] = match name.as_str() {
+        "center-grid.png" => include_bytes!("../docs/img/center-grid.png"),
+        "center-375.png" => include_bytes!("../docs/img/center-375.png"),
+        "center-1280.png" => include_bytes!("../docs/img/center-1280.png"),
+        "center-map.png" => include_bytes!("../docs/img/center-map.png"),
+        "split-grid.png" => include_bytes!("../docs/img/split-grid.png"),
+        "split-375.png" => include_bytes!("../docs/img/split-375.png"),
+        "split-1280.png" => include_bytes!("../docs/img/split-1280.png"),
+        "split-map.png" => include_bytes!("../docs/img/split-map.png"),
+        "examples.png" => include_bytes!("../docs/img/examples.png"),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    ([(header::CONTENT_TYPE, "image/png")], png).into_response()
+}
 
 pub fn page() -> Html<&'static str> {
     Html(include_str!("../ui/dist/index.html"))
@@ -363,6 +380,16 @@ pub async fn serve(c: Config, pool: SqlitePool, root: [u8; 32]) -> Result<()> {
                 )
             }),
         )
+        .route(
+            "/docs/image.md",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/markdown; charset=utf-8")],
+                    IMAGE_GUIDE,
+                )
+            }),
+        )
+        .route("/docs/img/{name}", get(guide_image))
         .route(
             "/llms.txt",
             get(|| async { ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], LLMS) }),

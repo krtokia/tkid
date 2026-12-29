@@ -145,3 +145,7 @@ target/debug/tkid user enroll guest --revoke-others
 - [Valley](screenshots/motion/valley.webm) · [Noir](screenshots/motion/noir.webm) · [Prism](screenshots/motion/prism.webm)에서 로그인 등장 → 패스키 확인 → 성공을 375×812로 녹화했다. 가상 인증기의 자동완성을 끄고 대기 장면을 볼 수 있도록 로컬 시험 중에만 인증 완료 응답 전달을 1.3초 늦췄다. 제품 코드의 성공 연출 대기는 최대 720ms다. ffmpeg가 없어 Chromium의 CDP 캡처와 MediaRecorder로 무음 WebM을 만들었다.
 - 새 런타임 라이브러리는 없다. 앱 번들은 Vite 기준 JS 86.03 kB(gzip 32.78 kB), CSS 18.32 kB(gzip 5.22 kB)다.
 - **입자 성능**은 로컬 헤드리스 Chromium의 GPU 비활성 환경에서 측정했다. Prism 로그인 화면을 375×812, 입자 72개, 속도 125%, 세기 100%로 두고 녹화를 멈춘 뒤 5초간 측정했다. requestAnimationFrame 평균 약 60.2회/초, 50ms 초과 간격 0회였다. CDP SystemInfo의 렌더러 프로세스 CPU 시간 증가량은 한 코어 기준 약 11.2%, Performance.TaskDuration 기준 메인 스레드 사용 시간은 약 7.0%였다. 가상 화면의 단일 측정값이며 실물 폰의 발열·배터리·GPU 성능은 확인하지 않았다.
+
+## 2026-12-29 배경 그림 참고서
+
+[배경 그림 참고서](AI-IMAGE-GUIDE.md)와 PNG 9장을 바이너리에 포함했다. 로그인 없이 `/docs/image.md`와 `/docs/img/` 아래 지정된 파일을 열 수 있다. [재생성 도구](../tools/image-guide/README.md)로 헤드리스 Chromium에서 8개 크기·두 배치·5개 화면의 카드와 배경을 측정했다. 지도와 안전 영역은 기본 문구·글꼴과 정지 그림 기준이다. DB와 인증 화면 구조는 변경하지 않았다.
