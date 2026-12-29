@@ -25,7 +25,7 @@ cargo build --locked
 node tests/rp.mjs
 ```
 
-위 명령을 모두 통과했다. `cargo test`는 Rust 단위 시험 7개와 HTTP 통합 시험 15개를 실행한다. 영역마다 별도 서버와 DB를 쓴다. 예를 들어 `cargo test --test http account_keys`로 계정 시험만 재현한다. 마지막 명령은 기존 1단계 전체 RP 흐름을 별도로 실행한다. 스크립트가 target 아래에 일회용 SQLite와 시험용 키 파일을 만들고 루프백의 임시 포트에서 `tkid serve`를 직접 실행한다. 완료 후 프로세스와 임시 자료를 정리한다. 별도 인증서나 외부 서비스, 서버의 인증 우회 기능이 필요 없다.
+위 명령을 모두 통과했다. `cargo test`는 Rust 단위 시험 10개와 HTTP 통합 시험 15개를 실행한다. 영역마다 별도 서버와 DB를 쓴다. 예를 들어 `cargo test --test http account_keys`로 계정 시험만 재현한다. 마지막 명령은 기존 1단계 전체 RP 흐름을 실행한다. 앱을 비활성화하는 PKCE 정책 시험은 다음 로그인 시험에 영향을 주지 않도록 별도 DB로 실행한다. 스크립트가 target 아래에 일회용 SQLite와 시험용 키 파일을 만들고 루프백의 임시 포트에서 `tkid serve`를 직접 실행한다. 완료 후 프로세스와 임시 자료를 정리한다. 별도 인증서나 외부 서비스, 서버의 인증 우회 기능이 필요 없다.
 
 ## 설정과 실행
 
@@ -91,7 +91,7 @@ target/debug/tkid user enroll guest --revoke-others
 
 ## 테마·배포·백업
 
-- [테마 명세와 CLI](THEMES.md)에 따라 초안을 가져와 관리자 전용 미리보기로 확인한다. 내장 기본과 valley·noir의 로그인·동의, 375px·1280px, 밝은·어두운 모드 조합 [24장](screenshots/)을 저장했다. [캡처 스크립트](../tests/screenshots.mjs)는 playwright-core 및 로컬 Chromium이 필요하다. `PLAYWRIGHT_MODULE`에 모듈 진입점, `CHROMIUM`에 실행 파일의 절대 경로를 주고 `node tests/screenshots.mjs`를 실행한다.
+- [테마 명세·웹 편집기·CLI](THEMES.md)에 따라 초안을 가져와 관리자 전용 미리보기로 확인한다. 내장 기본과 valley·noir의 로그인·동의, 375px·1280px, 밝은·어두운 모드 조합 [24장](screenshots/)을 저장했다. [캡처 스크립트](../tests/screenshots.mjs)는 playwright-core 및 로컬 Chromium이 필요하다. `PLAYWRIGHT_MODULE`에 모듈 진입점, `CHROMIUM`에 실행 파일의 절대 경로를 주고 `node tests/screenshots.mjs`를 실행한다.
 - [Docker 실행과 업그레이드](DEPLOY.md)에 볼륨·루트 키·Tunnel 설정을 정리했다. 이미지 태그와 다이제스트를 고정했다. Rust 1.101.0 공식 이미지 태그가 없어 빌더는 1.100.1 기반이며 rust-toolchain.toml에 따라 실제 컴파일러 1.101.0을 설치한다.
 - `tkid backup <dest-dir>`는 서버 동작 중에도 실행된다. SQLx와 같은 libsqlite3-sys 0.40을 쓰는 rusqlite 0.43의 안전한 온라인 백업 API를 사용했다. 스냅샷·검증·묶음 생성 중 쓰기 트랜잭션을 유지하므로 큰 DB에서는 변경 요청이 지연될 수 있다. 테마 원문과 검증한 자산은 SQLite에 함께 저장한다. 암호화된 서명 키만 별도 파일로 추가한다. tar와 .sha256은 자체 암호화·출처 인증이 없으므로 신뢰하는 암호화 저장소로 옮긴다. 루트 키와 설정은 별도 보관한다.
 - 서버를 멈춘 뒤 `tkid restore <archive>`를 실행한다. 별도 디렉터리에서 SHA-256, 파일 종류와 이름, SQLite 무결성·외래 키, issuer, 서명 키 복호화와 공개 키 일치를 검사한다. 세션·거래·코드·액세스 토큰·등록권을 비우고 Linux의 원자적 디렉터리 교환으로 이전 데이터를 옆에 남긴다. 실행 중인 서버와 다른 CLI의 접근은 디렉터리 잠금으로 판별한다.
@@ -120,7 +120,7 @@ target/debug/tkid user enroll guest --revoke-others
 - 일반 세션은 유휴 30분·절대 12시간이다. 계정과 IP를 조합한 제한은 남았다. 상태 확인은 루프백 /healthz와 healthcheck로 프로세스·DB를 함께 검사한다. IP별 실패 기록과 진행 상태는 재시작 시 초기화된다.
 - CLI는 로컬 실행 권한을 신뢰한다. 최근 관리자 인증 검사는 인스턴스의 활성 관리자 세션 기준이다. 개별 CLI 호출자와 브라우저를 연결하는 동작별 승인 절차는 없다. 실제 운영 전 접근 통제와 재인증 절차를 검토해야 한다.
 - 기존 사용자가 패스키를 모두 잃어도 관리자가 복구할 수 있도록 user enroll은 로컬 실행 권한을 신뢰한다. 발급 터미널 접근과 등록권 전달 경로를 보호해야 한다.
-- 공식 Config OP는 공개 배포 후 실행한다. 실제 도메인·인증서, Cloudflare Access·Tunnel 연동, 복구 코드, RP 로그아웃, 그룹, 선택 인증, 미리보기 외의 관리 화면과 API는 이번 범위에서 제외했다.
+- 공식 Config OP는 공개 배포 후 실행한다. 실제 도메인·인증서, Cloudflare Access·Tunnel 연동, 복구 코드, RP 로그아웃, 그룹, 선택 인증, 테마 이외의 관리 화면과 API는 이번 범위에서 제외했다.
 
 ## 2026-12-29 추가: RP 별 PKCE 선택
 
@@ -135,3 +135,13 @@ target/debug/tkid user enroll guest --revoke-others
 - `tkid client disable <id>`: 앱을 끄고 비밀을 폐기한다. 정책 번호를 올려 기존 코드·토큰·동의가 무효가 된다.
 - 그대로 둔 경고: id_token 의 email(연동 앱 호환), profile 의 없는 표준 클레임(가짜 값 금지), acr 미발급, userinfo 본문 토큰 미지원.
 - 2차 재시험(같은 날): FAILED 0 — PASSED 20 · WARNING 6 · REVIEW 4(사람 확인 대기) · SKIPPED 5(주소·전화 scope, request object, refresh token). 시험용 RP 는 disable 했다.
+
+## 2026-12-29 테마 v2와 관리자 편집기
+
+- [테마 사용법](THEMES.md)에 따라 관리자 계정에서 `/admin/theme`을 연다. [데스크톱](screenshots/motion/editor-desktop.png)과 [375px 폰](screenshots/motion/editor-phone.png)에서 확인했다. 모션·색·배경·배치·글꼴·문구를 실제 화면 컴포넌트에 바로 반영한다. iframe과 창 간 메시지 수신 없이 CSP와 프레임 차단을 유지했다.
+- DB 변경은 없다. 기존 v1 원문과 자산을 그대로 읽고 게시하며 웹에서 저장하면 새 v2 초안을 만든다. CLI와 동일한 이미지·글꼴 검증기와 게시 로직을 사용한다. 웹에서는 요청한 세션의 관리자 권한과 최근 UV를 확인한다. 변경 성공은 작업과 같은 트랜잭션에서 감사한다. 관리자 요청이 검증 중 실패한 경우도 기록한다.
+- 서버 시험에서 v1 게시, v2 범위·형식, 비로그인·비관리자, CSRF 누락·잘못된 Origin, 잘못된 이미지·글꼴·tar, 최근 인증 만료, 활성·직전 버전 삭제 차단과 감사를 확인했다. 기존 로그인·동의 화면 24개 조합도 다시 실행했다.
+- `node tests/screenshots.mjs --motion`은 위와 같은 브라우저 환경에서 [편집기 시험과 녹화](../tests/motion.mjs)를 실행한다. 저장 전 미리보기, 다른 출처와 같은 출처의 메시지 무시, 대비 미달, 다섯 화면 전환, 재생, reduced-motion 에뮬레이션, 탭 숨김 이벤트 모의, 이미지 업로드·저장·tar 왕복, 재인증 후 게시를 검사한다. 실제 운영 서비스는 사용하지 않는다.
+- [Valley](screenshots/motion/valley.webm) · [Noir](screenshots/motion/noir.webm) · [Prism](screenshots/motion/prism.webm)에서 로그인 등장 → 패스키 확인 → 성공을 375×812로 녹화했다. 가상 인증기의 자동완성을 끄고 대기 장면을 볼 수 있도록 로컬 시험 중에만 인증 완료 응답 전달을 1.3초 늦췄다. 제품 코드의 성공 연출 대기는 최대 720ms다. ffmpeg가 없어 Chromium의 CDP 캡처와 MediaRecorder로 무음 WebM을 만들었다.
+- 새 런타임 라이브러리는 없다. 앱 번들은 Vite 기준 JS 86.03 kB(gzip 32.78 kB), CSS 18.32 kB(gzip 5.22 kB)다.
+- **입자 성능**은 로컬 헤드리스 Chromium의 GPU 비활성 환경에서 측정했다. Prism 로그인 화면을 375×812, 입자 72개, 속도 125%, 세기 100%로 두고 녹화를 멈춘 뒤 5초간 측정했다. requestAnimationFrame 평균 약 60.2회/초, 50ms 초과 간격 0회였다. CDP SystemInfo의 렌더러 프로세스 CPU 시간 증가량은 한 코어 기준 약 11.2%, Performance.TaskDuration 기준 메인 스레드 사용 시간은 약 7.0%였다. 가상 화면의 단일 측정값이며 실물 폰의 발열·배터리·GPU 성능은 확인하지 않았다.
