@@ -2,6 +2,7 @@
 
 이 문서는 사람 대신 **AI 가 tkid 로그인 화면 테마를 만들 때** 읽는 명세다. tkid 는 패스키 전용 OpenID Connect 로그인 서버이고, 화면 모양은 `theme.toml` 한 장(+선택 자산)으로만 바꾼다. 이 문서는 서버 버전과 함께 배포되므로 여기 적힌 값이 곧 서버가 받는 값이다.
 
+- [배경 그림 참고서](/docs/image.md)에서 배치별 안전 영역, 실제 화면, 이미지 AI 프롬프트를 확인한다.
 - 사람용 원문: https://github.com/krtokia/tkid/blob/main/docs/THEMES.md
 - 예시: https://github.com/krtokia/tkid/tree/main/examples/themes
 
@@ -25,7 +26,7 @@
 
 ## 3. theme.toml 전체 구조
 
-`schema_version` 과 `name` 만 필수다. 나머지 절·항목은 생략하면 내장 기본값을 쓴다. 아래는 **기본값 그대로의 전체 예시**다.
+`schema_version` 과 `name` 은 필수다. v2에서는 빈 표라도 `[motion]` 이 있어야 한다. 나머지 절·항목은 생략하면 내장 기본값을 쓴다. 아래는 **기본값 그대로의 전체 예시**다.
 
 ```toml
 schema_version = 2          # 1 또는 2. 움직임을 쓰려면 2 ([motion] 절 필요, 비어 있어도 됨)
@@ -110,7 +111,7 @@ success = "none"            # none | check | burst
 | --- | --- |
 | `solid` | `colors.*.background` 단색 |
 | `gradient` | 135° 선형 그라데이션: `background` → `accent` 를 24% 섞은 `background`. 별도 색 지정 칸은 없다 |
-| `image` | 자산 그림. `align`·`fit`·`overlay` 적용. `placement = "split"` 이면 왼쪽 절반에 그림 |
+| `image` | 자산 그림. `align`·`fit`·`overlay` 적용. `placement = "split"` 이면 컨테이너 폭 800px 이상에서 왼쪽 절반, 미만에서 위쪽 띠에 그림 |
 
 ## 6. 움직임 (`[motion]`)
 

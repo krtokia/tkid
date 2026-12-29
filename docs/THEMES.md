@@ -4,6 +4,8 @@ AI 에게 테마를 맡길 때는 [AI용 안내서](AI-THEME-GUIDE.md)(서버에
 
 [기본값](../src/theme/default.toml), [좌우 분할](../examples/themes/valley/theme.toml), [미니멀 다크](../examples/themes/noir/theme.toml), [Prism](../examples/themes/prism/theme.toml)을 참고한다. 관리할 디렉터리에는 theme.toml과 참조하는 자산만 둔다.
 
+배경을 만들거나 고를 때는 [배경 그림 참고서](AI-IMAGE-GUIDE.md)(서버에서는 [이미지 AI용 공개본](/docs/image.md))의 캔버스 지도와 화면별 잘림 표를 참고한다.
+
 ## 웹에서 편집하기
 
 1. 관리자 패스키로 로그인하고 **내 패스키 관리 → 테마 편집**으로 이동하거나 `/admin/theme`을 연다. 세션이 없거나 관리자가 아니면 편집 화면과 API 모두 403을 반환한다.
