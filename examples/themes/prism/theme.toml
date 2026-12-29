@@ -1,0 +1,42 @@
+schema_version = 2
+name = "Prism"
+
+[background]
+kind = "gradient"
+
+[colors.light]
+background = "#201554"
+surface = "#faf9ff"
+text = "#241555"
+accent = "#6533de"
+focus = "#7642d7"
+
+[colors.dark]
+background = "#0b0732"
+surface = "#1b1642"
+text = "#faf8ff"
+accent = "#75f5e1"
+focus = "#be98ff"
+
+[layout]
+width = 416
+radius = 32
+padding = 32
+
+[copy.ko]
+title = "다시 만나 반가워요"
+welcome = "패스키로 나만의 공간을 열어 보세요."
+
+[copy.en]
+title = "Welcome back"
+welcome = "Unlock your space with a passkey."
+
+[motion]
+background = "particles"
+speed = 125
+intensity = 100
+entrance = "scale"
+stagger = true
+interaction = "lively"
+waiting = "ring"
+success = "burst"

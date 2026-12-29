@@ -1,4 +1,4 @@
-schema_version = 1
+schema_version = 2
 name = "골짜기의 아침"
 
 [background]
@@ -40,3 +40,13 @@ help = "기기에서 지문, 얼굴 또는 화면 잠금으로 확인하세요."
 title = "Welcome back"
 welcome = "Sign in securely with your passkey."
 help = "Use your fingerprint, face or screen lock."
+
+[motion]
+background = "kenburns"
+speed = 85
+intensity = 80
+entrance = "rise"
+stagger = true
+interaction = "lively"
+waiting = "pulse"
+success = "check"

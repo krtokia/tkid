@@ -29,7 +29,7 @@ body {
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
-main {
+.scene {
   min-height: 100svh;
   display: grid;
   place-items: var(--placement);
@@ -141,19 +141,23 @@ article {
   border-top: 1px solid var(--line);
   margin-top: 1rem;
 }
-main {
+.scene {
   isolation: isolate;
   position: relative;
   grid-template-columns: minmax(0, 1fr);
 }
-main::before {
+.art::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgb(0 0 0 / var(--overlay, 0%));
+}
+.art {
   content: '';
   position: absolute;
   inset: 0;
   z-index: -1;
-  background-image:
-    linear-gradient(rgb(0 0 0 / var(--overlay, 0%)), rgb(0 0 0 / var(--overlay, 0%))),
-    var(--art, none);
+  background-image: var(--art, none);
   background-size: var(--fit, cover);
   background-position: var(--align, center);
   background-repeat: no-repeat;

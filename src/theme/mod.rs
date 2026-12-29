@@ -184,7 +184,7 @@ pub async fn settings(
             Err(_) => ("default".into(), Bundle::builtin()?),
         }
     };
-    Ok(Json(json!({"id":id,"copy":bundle.theme.copy})).into_response())
+    Ok(Json(json!({"id":id,"copy":bundle.theme.copy,"motion":bundle.theme.motion,"layout":bundle.theme.layout})).into_response())
 }
 
 pub async fn asset(
@@ -230,18 +230,12 @@ fn css(id: &str, t: &Theme) -> Result<String> {
         "gradient"=>"linear-gradient(135deg,var(--background),color-mix(in srgb,var(--accent) 24%,var(--background)))".into(),
         _=>"none".into()
     };
-    let mut s=format!(":root{{{light}--art:{image};--align:{};--fit:{};--overlay:{}%;--size:{}px;--weight:{};--leading:{};--width:{}px;--padding:min({}px,6vw);--radius:{}px;}}
+    let mut s=format!(":root{{{light}--power:{};--tempo:{};--art:{image};--align:{};--fit:{};--overlay:{}%;--size:{}px;--weight:{};--leading:{};--width:{}px;--padding:min({}px,6vw);--radius:{}px;}}
         :root[data-mode=dark]{{{dark}}}
         @media(prefers-color-scheme:dark){{:root:not([data-mode]){{{dark}}}}}",
-        b.align,b.fit,b.overlay,f.size,f.weight,f.leading,l.width,l.padding,l.radius);
+        f32::from(t.motion.intensity)/100.,100./f32::from(t.motion.speed),b.align,b.fit,b.overlay,f.size,f.weight,f.leading,l.width,l.padding,l.radius);
     if f.font != "system" {
         s.push_str(&format!("@font-face{{font-family:Theme;src:url('/themes/{id}/font') format('woff2');font-display:swap}}:root{{--font:Theme,system-ui,sans-serif}}"))
-    }
-    if l.placement == "split" {
-        s.push_str("@media(min-width:800px){main{padding-left:calc(50% + 1rem)}main::before{right:50%}}@media(max-width:799px){main::before{bottom:auto;height:34svh}main{padding-top:18svh}}")
-    }
-    if l.mobile == "top" {
-        s.push_str("@media(max-width:799px){main{align-items:start}}")
     }
     Ok(s)
 }

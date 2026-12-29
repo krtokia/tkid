@@ -1,4 +1,4 @@
-schema_version = 1
+schema_version = 2
 name = "tkid"
 
 [background]
@@ -38,3 +38,13 @@ mobile = "center"
 
 [copy.ko]
 [copy.en]
+
+[motion]
+background = "none"
+speed = 100
+intensity = 65
+entrance = "none"
+stagger = false
+interaction = "calm"
+waiting = "none"
+success = "none"

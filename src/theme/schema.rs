@@ -5,7 +5,7 @@ use std::{fs, io::Cursor, path::Path};
 const MIB: usize = 1024 * 1024;
 pub const DEFAULT: &str = include_str!("default.toml");
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Theme {
     pub schema_version: u8,
@@ -15,8 +15,21 @@ pub struct Theme {
     pub typography: Typography,
     pub layout: Layout,
     pub copy: Copy,
+    pub motion: Motion,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Motion {
+    pub background: String,
+    pub speed: u16,
+    pub intensity: u8,
+    pub entrance: String,
+    pub stagger: bool,
+    pub interaction: String,
+    pub waiting: String,
+    pub success: String,
+}
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Background {
     pub kind: String,
@@ -25,13 +38,13 @@ pub struct Background {
     pub fit: String,
     pub overlay: u8,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Colors {
     pub light: Palette,
     pub dark: Palette,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Palette {
     pub background: String,
@@ -41,7 +54,7 @@ pub struct Palette {
     pub error: String,
     pub focus: String,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Typography {
     pub font: String,
@@ -49,7 +62,7 @@ pub struct Typography {
     pub weight: u16,
     pub leading: f32,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Layout {
     pub placement: String,
@@ -133,7 +146,7 @@ impl Palette {
     }
 }
 
-// Fill omitted settings from the exact embedded v1 schema. Typed decoding
+// Fill omitted settings from the embedded schema. Typed decoding
 // after merging rejects unknown keys at every depth, including locale tables.
 fn defaults(target: &mut toml::Value, base: toml::Value) {
     if let (Some(t), toml::Value::Table(b)) = (target.as_table_mut(), base) {
@@ -152,12 +165,17 @@ pub fn parse(raw: &str) -> Result<Theme> {
         v.get("schema_version").is_some() && v.get("name").is_some(),
         "schema_version and name required"
     );
+    match v.get("schema_version").and_then(toml::Value::as_integer) {
+        Some(1) => ensure!(v.get("motion").is_none(), "motion requires v2"),
+        Some(2) => ensure!(
+            v.get("motion").is_some_and(toml::Value::is_table),
+            "motion table required"
+        ),
+        _ => anyhow::bail!("unsupported theme version"),
+    }
     defaults(&mut v, toml::from_str(DEFAULT)?);
     let t: Theme = v.try_into()?;
-    ensure!(
-        t.schema_version == 1 && plain(&t.name, 64),
-        "invalid theme version or name"
-    );
+    ensure!(plain(&t.name, 64), "invalid theme version or name");
     let b = &t.background;
     ensure!(
         matches!(b.kind.as_str(), "solid" | "gradient" | "image")
@@ -170,6 +188,23 @@ pub fn parse(raw: &str) -> Result<Theme> {
             && matches!(b.fit.as_str(), "contain" | "cover")
             && b.overlay <= 80,
         "invalid background"
+    );
+    let m = &t.motion;
+    ensure!(
+        matches!(
+            m.background.as_str(),
+            "none" | "drift" | "aurora" | "kenburns" | "particles" | "waves"
+        ) && (m.background != "kenburns" || b.kind == "image")
+            && (50..=200).contains(&m.speed)
+            && (1..=100).contains(&m.intensity)
+            && matches!(
+                m.entrance.as_str(),
+                "none" | "fade" | "rise" | "scale" | "blur"
+            )
+            && matches!(m.interaction.as_str(), "calm" | "lively")
+            && matches!(m.waiting.as_str(), "none" | "pulse" | "ring")
+            && matches!(m.success.as_str(), "none" | "check" | "burst"),
+        "invalid motion"
     );
     t.colors.light.validate()?;
     t.colors.dark.validate()?;
@@ -327,6 +362,32 @@ mod tests {
                 parse(&format!("schema_version=1\nname='test'\n{field}")).is_err(),
                 "{field}"
             );
+        }
+    }
+
+    #[test]
+    fn motion_limits_and_legacy_defaults() {
+        let v1 = "schema_version=1\nname='legacy'";
+        assert_eq!(parse(v1).unwrap().motion.background, "none");
+        assert!(parse(&format!("{v1}\n[motion]")).is_err());
+        let v2 = "schema_version=2\nname='test'\n[motion]";
+        assert!(parse(v2).is_ok());
+        for field in [
+            "speed=49",
+            "speed=201",
+            "speed=100.5",
+            "intensity=0",
+            "intensity=101",
+            "background='kenburns'",
+            "background='url(https://example.test)'",
+            "interaction='other'",
+            "waiting='other'",
+            "success='other'",
+            "entrance='other'",
+            "stagger=1",
+            "css='x'",
+        ] {
+            assert!(parse(&format!("{v2}\n{field}")).is_err(), "{field}");
         }
     }
 

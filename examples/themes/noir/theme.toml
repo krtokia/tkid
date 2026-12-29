@@ -1,4 +1,4 @@
-schema_version = 1
+schema_version = 2
 name = "Noir"
 
 [colors.light]
@@ -34,3 +34,13 @@ welcome = "이 기기의 패스키로 계속하세요."
 [copy.en]
 title = "Sign in"
 welcome = "Continue with a passkey on this device."
+
+[motion]
+background = "waves"
+speed = 75
+intensity = 48
+entrance = "blur"
+stagger = true
+interaction = "calm"
+waiting = "ring"
+success = "check"
