@@ -1,5 +1,7 @@
 # 테마 v2와 웹 편집기
 
+AI 에게 테마를 맡길 때는 [AI용 안내서](AI-THEME-GUIDE.md)(서버에서는 `/docs/theme.md`)를 주면 된다. 예시는 모두 `tkid theme validate` 를 통과한다.
+
 [기본값](../src/theme/default.toml), [좌우 분할](../examples/themes/valley/theme.toml), [미니멀 다크](../examples/themes/noir/theme.toml), [Prism](../examples/themes/prism/theme.toml)을 참고한다. 관리할 디렉터리에는 theme.toml과 참조하는 자산만 둔다.
 
 ## 웹에서 편집하기

@@ -317,6 +317,10 @@ async fn logout(State(a): State<App>, axum::Extension(b): axum::Extension<Browse
     Ok(r)
 }
 
+/// AI 가 테마를 만들 때 읽는 공개 안내서(서버 버전과 함께 배포)
+const THEME_GUIDE: &str = include_str!("../docs/AI-THEME-GUIDE.md");
+const LLMS: &str = "# tkid\n\n> 패스키 전용 OpenID Connect 로그인 서버. 로그인 화면은 theme.toml 로 꾸민다.\n\n- [테마 작성 안내(AI용)](/docs/theme.md): theme.toml 스키마 v2, 허용 값, 색 대비 규칙, 움직임 프리셋, 자산·tar 형식, 예시\n- [OpenID 설정](/.well-known/openid-configuration)\n";
+
 pub fn page() -> Html<&'static str> {
     Html(include_str!("../ui/dist/index.html"))
 }
@@ -350,6 +354,19 @@ pub async fn serve(c: Config, pool: SqlitePool, root: [u8; 32]) -> Result<()> {
     });
     let app = Router::new()
         .route("/", get(|| async { page() }))
+        .route(
+            "/docs/theme.md",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/markdown; charset=utf-8")],
+                    THEME_GUIDE,
+                )
+            }),
+        )
+        .route(
+            "/llms.txt",
+            get(|| async { ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], LLMS) }),
+        )
         .route("/logout", post(logout))
         .route("/admin/theme", get(|| async { page() }))
         .route(

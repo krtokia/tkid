@@ -261,6 +261,14 @@ try {
   cli(['user', 'disable', 'admin'], false)
   cli(['user', 'verify-email', 'admin', '--evidence', 'fixture'])
   if (group === 'themes') {
+    // AI 용 테마 안내서는 로그인 없이 공개
+    const guide = await http('/docs/theme.md')
+    assert.equal(guide.status, 200)
+    assert.ok(guide.headers.get('content-type').startsWith('text/markdown'))
+    assert.ok(guide.data.includes('schema_version = 2'))
+    const llms = await http('/llms.txt')
+    assert.equal(llms.status, 200)
+    assert.ok(llms.data.includes('/docs/theme.md'))
     const preview = '/admin/preview?theme=default&screen=login&mode=light'
     assert.equal((await http(preview)).status, 403)
     const editor = 'admin/themes'
