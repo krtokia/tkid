@@ -134,3 +134,4 @@ target/debug/tkid user enroll guest --revoke-others
 - 로그인한 상태로 `/` 에 오면 로그인 화면 대신 계정 화면을 보인다.
 - `tkid client disable <id>`: 앱을 끄고 비밀을 폐기한다. 정책 번호를 올려 기존 코드·토큰·동의가 무효가 된다.
 - 그대로 둔 경고: id_token 의 email(연동 앱 호환), profile 의 없는 표준 클레임(가짜 값 금지), acr 미발급, userinfo 본문 토큰 미지원.
+- 2차 재시험(같은 날): FAILED 0 — PASSED 20 · WARNING 6 · REVIEW 4(사람 확인 대기) · SKIPPED 5(주소·전화 scope, request object, refresh token). 시험용 RP 는 disable 했다.
