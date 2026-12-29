@@ -121,3 +121,7 @@ target/debug/tkid user enroll guest --revoke-others
 - CLI는 로컬 실행 권한을 신뢰한다. 최근 관리자 인증 검사는 인스턴스의 활성 관리자 세션 기준이다. 개별 CLI 호출자와 브라우저를 연결하는 동작별 승인 절차는 없다. 실제 운영 전 접근 통제와 재인증 절차를 검토해야 한다.
 - 기존 사용자가 패스키를 모두 잃어도 관리자가 복구할 수 있도록 user enroll은 로컬 실행 권한을 신뢰한다. 발급 터미널 접근과 등록권 전달 경로를 보호해야 한다.
 - 공식 Config OP는 공개 배포 후 실행한다. 실제 도메인·인증서, Cloudflare Access·Tunnel 연동, 복구 코드, RP 로그아웃, 그룹, 선택 인증, 미리보기 외의 관리 화면과 API는 이번 범위에서 제외했다.
+
+## 2026-12-29 추가: RP 별 PKCE 선택
+
+`tkid client add|set … --pkce-optional true` 로 비밀 있는 RP 에 한해 PKCE 를 안 보낸 인가 요청을 받는다(기본 false = 필수). PKCE 를 일부라도 보내면 기존처럼 S256 을 끝까지 검사한다. PKCE 없이 시작한 코드는 `challenge` 를 빈 문자열로 저장하고, 교환 때 `code_verifier` 가 오면 거절한다. 옵션 변경은 정책 번호를 올려 이전 코드·토큰·동의를 무효화한다. 공식 시험기와 PKCE 를 안 보내는 셀프호스팅 앱용이다. 같이 `--auth` 값을 `client_secret_basic`·`client_secret_post` 로 제한했다(전에는 아무 값이나 저장됐다).

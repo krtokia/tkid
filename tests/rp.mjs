@@ -533,6 +533,27 @@ try {
         2,
       )
     }
+    if (run('pkce')) {
+      // 관리자가 PKCE 생략을 허용한 RP: 아예 안 보낸 요청만 통과, 일부라도 보내면 끝까지 검사
+      const bare = { code_challenge: null, code_challenge_method: null }
+      callback(await authorize(bare), 'invalid_request')
+      cli(['client', 'set', 'rp', '--pkce-optional', 'true'])
+      assert.ok(cli(['client', 'list']).includes('pkce_optional=true'))
+      const noPkce = callback(await consent(await flow(await authorize(bare), 'consent'), true))
+      assert.equal((await exchange(noPkce)).data.error, 'invalid_grant')
+      const plainCode = callback(await authorize({ ...bare, prompt: 'none' }))
+      const plainToken = await exchange(plainCode, { code_verifier: null })
+      assert.equal(plainToken.status, 200)
+      assert.equal((await info(plainToken.data.access_token)).status, 200)
+      callback(await authorize({ code_challenge_method: 'plain' }), 'invalid_request')
+      callback(await authorize({ code_challenge: null }), 'invalid_request')
+      callback(await authorize({ code_challenge_method: null }), 'invalid_request')
+      const strict = callback(await authorize({ prompt: 'none' }))
+      assert.equal((await exchange(strict, { code_verifier: null })).data.error, 'invalid_grant')
+      cli(['client', 'set', 'rp', '--pkce-optional', 'false'])
+      callback(await authorize(bare), 'invalid_request')
+      cli(['client', 'set', 'rp', '--auth', 'none'], false)
+    }
     if (run('prompt')) {
       await flow(await authorize({ max_age: 0 }), 'login')
       await flow(await authorize({ prompt: 'login select_account consent' }), 'login')

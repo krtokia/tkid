@@ -107,7 +107,7 @@ fn local_error() -> Response {
     (StatusCode::BAD_REQUEST, page()).into_response()
 }
 
-fn validate(p: &Params, allowed: &str) -> Result<Option<i64>, &'static str> {
+fn validate(p: &Params, allowed: &str, pkce_optional: bool) -> Result<Option<i64>, &'static str> {
     if get(p, "response_type") != "code" {
         return Err("unsupported_response_type");
     }
@@ -118,11 +118,16 @@ fn validate(p: &Params, allowed: &str) -> Result<Option<i64>, &'static str> {
         return Err("request_uri_not_supported");
     }
     let challenge = get(p, "code_challenge");
+    // PKCE 를 아예 안 보낸 요청만 생략으로 본다. 일부라도 보내면 끝까지 검사한다.
+    let skip_pkce = pkce_optional
+        && !p.contains_key("code_challenge")
+        && !p.contains_key("code_challenge_method");
     if p.contains_key("claims")
         || p.get("response_mode").is_some_and(|s| s != "query")
-        || get(p, "code_challenge_method") != "S256"
-        || challenge.len() != 43
-        || !B64.decode(challenge).is_ok_and(|b| b.len() == 32)
+        || (!skip_pkce
+            && (get(p, "code_challenge_method") != "S256"
+                || challenge.len() != 43
+                || !B64.decode(challenge).is_ok_and(|b| b.len() == 32)))
     {
         return Err("invalid_request");
     }
@@ -182,7 +187,7 @@ pub async fn authorize(
         return Ok(local_error());
     };
     let error = |e: &str| callback(uri, state, "error", e);
-    let age = match validate(&p, client.get("scopes")) {
+    let age = match validate(&p, client.get("scopes"), client.get("pkce_optional")) {
         Ok(v) => v,
         Err(e) => return Ok(error(e)),
     };
@@ -461,6 +466,15 @@ fn client_auth(h: &HeaderMap, p: &Params) -> Option<(String, String, &'static st
     }
 }
 
+/// PKCE 없이 시작한 코드에 verifier 가 오면 거절한다(요청과 교환의 불일치).
+fn verifier_ok(p: &Params, challenge: &str) -> bool {
+    if challenge.is_empty() {
+        !p.contains_key("code_verifier")
+    } else {
+        pkce(get(p, "code_verifier"), challenge)
+    }
+}
+
 fn pkce(verifier: &str, challenge: &str) -> bool {
     (43..=128).contains(&verifier.len())
         && verifier
@@ -557,7 +571,7 @@ pub async fn token(
     let t = now();
     if row.get::<i64, _>("expires") <= t
         || !redirect_matches(get(&p, "redirect_uri"), row.get("uri"))
-        || !pkce(get(&p, "code_verifier"), row.get("challenge"))
+        || !verifier_ok(&p, row.get("challenge"))
         || (client.get::<bool, _>("require_verified")
             && row.get::<Option<i64>, _>("verified_at").is_none())
     {
@@ -659,6 +673,57 @@ mod tests {
             assert!(!redirect_matches(other, uri));
         }
     }
+    fn params(pairs: &[(&str, &str)]) -> Params {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn pkce_optional_only_when_absent() {
+        let base = [("response_type", "code"), ("scope", "openid")];
+        let challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+        let none = params(&base);
+        assert_eq!(validate(&none, "openid", false), Err("invalid_request"));
+        assert_eq!(validate(&none, "openid", true), Ok(None));
+        let mut partial = base.to_vec();
+        partial.push(("code_challenge_method", "S256"));
+        assert_eq!(
+            validate(&params(&partial), "openid", true),
+            Err("invalid_request")
+        );
+        let mut plain = base.to_vec();
+        plain.extend([
+            ("code_challenge", challenge),
+            ("code_challenge_method", "plain"),
+        ]);
+        assert_eq!(
+            validate(&params(&plain), "openid", true),
+            Err("invalid_request")
+        );
+        let mut good = base.to_vec();
+        good.extend([
+            ("code_challenge", challenge),
+            ("code_challenge_method", "S256"),
+        ]);
+        assert_eq!(validate(&params(&good), "openid", true), Ok(None));
+        assert_eq!(validate(&params(&good), "openid", false), Ok(None));
+    }
+
+    #[test]
+    fn verifier_must_match_how_the_code_started() {
+        let challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        assert!(verifier_ok(&params(&[]), ""));
+        assert!(!verifier_ok(&params(&[("code_verifier", verifier)]), ""));
+        assert!(verifier_ok(
+            &params(&[("code_verifier", verifier)]),
+            challenge
+        ));
+        assert!(!verifier_ok(&params(&[]), challenge));
+    }
+
     #[test]
     fn pkce_s256() {
         let challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";

@@ -93,6 +93,9 @@ pub struct Policy {
     skip_consent: Option<bool>,
     #[arg(long,action=clap::ArgAction::Set)]
     require_verified: Option<bool>,
+    /// 비밀 있는 RP 에 한해 PKCE 를 안 보낸 요청도 받는다(기본 false = 필수)
+    #[arg(long,action=clap::ArgAction::Set)]
+    pkce_optional: Option<bool>,
 }
 
 #[derive(Subcommand)]
@@ -209,13 +212,20 @@ async fn policy(db: &mut SqliteConnection, id: &str, o: Policy) -> Result<()> {
     let skip = o.skip_consent.unwrap_or_else(|| r.get("skip_consent"));
     let first = o.first_party.unwrap_or_else(|| r.get("first_party"));
     ensure!(!skip || first, "only first-party clients may skip consent");
+    let auth = o.auth.unwrap_or_else(|| r.get("auth"));
+    ensure!(
+        matches!(auth.as_str(), "client_secret_basic" | "client_secret_post"),
+        "unsupported client authentication"
+    );
+    // 지금 모든 RP 는 비밀이 있다. 공개 클라이언트가 생기면 여기서 막아야 한다.
+    let pkce_optional = o.pkce_optional.unwrap_or_else(|| r.get("pkce_optional"));
     sqlx::query(
         "UPDATE clients
          SET auth=?,scopes=?,first_party=?,skip_consent=?,require_verified=?,
-         policy=policy+1
+         pkce_optional=?,policy=policy+1
          WHERE id=?",
     )
-    .bind(o.auth.unwrap_or_else(|| r.get("auth")))
+    .bind(auth)
     .bind(scope)
     .bind(first)
     .bind(skip)
@@ -223,6 +233,7 @@ async fn policy(db: &mut SqliteConnection, id: &str, o: Policy) -> Result<()> {
         o.require_verified
             .unwrap_or_else(|| r.get("require_verified")),
     )
+    .bind(pkce_optional)
     .bind(id)
     .execute(&mut *db)
     .await?;
@@ -428,7 +439,7 @@ pub async fn run(args: Args, pool: &SqlitePool, c: &Config, root: &[u8]) -> Resu
                 .await?
                 {
                     println!(
-                        "{} {} {} {} {} first_party={} skip_consent={} require_verified={}",
+                        "{} {} {} {} {} first_party={} skip_consent={} require_verified={} pkce_optional={}",
                         r.get::<String, _>("id"),
                         r.get::<String, _>("name"),
                         r.get::<String, _>("uri"),
@@ -436,7 +447,8 @@ pub async fn run(args: Args, pool: &SqlitePool, c: &Config, root: &[u8]) -> Resu
                         r.get::<String, _>("scopes"),
                         r.get::<bool, _>("first_party"),
                         r.get::<bool, _>("skip_consent"),
-                        r.get::<bool, _>("require_verified")
+                        r.get::<bool, _>("require_verified"),
+                        r.get::<bool, _>("pkce_optional")
                     );
                 }
                 return Ok(());
