@@ -74,7 +74,7 @@
 
 <svelte:document onvisibilitychange={() => (hidden = document.hidden)} />
 <div
-  class={['backdrop', { paused }]}
+  class={['backdrop', { paused, hiddenTab: hidden }]}
   data-sky={motion.background}
   bind:this={backdrop}
   aria-hidden="true"

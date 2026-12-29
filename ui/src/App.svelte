@@ -250,6 +250,7 @@
       top: layout.mobile === 'top',
       stagger: motion.stagger,
       verifying,
+      press: phase === 'press',
     },
   ]}
   data-enter={motion.entrance}
@@ -257,53 +258,53 @@
   data-wait={motion.waiting}
 >
   <Backdrop {motion} image={demo?.image} />
-  <div class={['panel', { ready: stage !== 'loading' }]} inert={preview}>
-    <header>
-      <div class="brand">
-        <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-          <rect width="28" height="28" rx="8" fill="currentColor" />
-          <path
-            d="M8 14h12m-6-6v12m-5-2 5 4 5-4"
-            stroke="var(--button-text)"
-            stroke-width="2.4"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-        </svg>tkid
-      </div>
-      <span>{session.issuer || location.origin}</span>
-    </header>
-    {#if flow.app}
-      <aside>
-        <div class="app-icon">
-          <svg
-            aria-hidden="true"
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.8"
-          >
-            <rect x="3" y="3" width="7" height="7" rx="2" /><rect
-              x="14"
-              y="3"
-              width="7"
-              height="7"
-              rx="2"
-            /><rect x="3" y="14" width="7" height="7" rx="2" /><rect
-              x="14"
-              y="14"
-              width="7"
-              height="7"
-              rx="2"
+  {#key stage}
+    <div class={['panel', { ready: stage !== 'loading' }]} inert={preview}>
+      <header>
+        <div class="brand">
+          <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+            <rect width="28" height="28" rx="8" fill="currentColor" />
+            <path
+              d="M8 14h12m-6-6v12m-5-2 5 4 5-4"
+              stroke="var(--button-text)"
+              stroke-width="2.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
             />
-          </svg>
+          </svg>tkid
         </div>
-        <div><strong>{flow.app}</strong><span>{flow.host}</span></div>
-      </aside>
-    {/if}
-    {#key stage}
+        <span>{session.issuer || location.origin}</span>
+      </header>
+      {#if flow.app}
+        <aside>
+          <div class="app-icon">
+            <svg
+              aria-hidden="true"
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+            >
+              <rect x="3" y="3" width="7" height="7" rx="2" /><rect
+                x="14"
+                y="3"
+                width="7"
+                height="7"
+                rx="2"
+              /><rect x="3" y="14" width="7" height="7" rx="2" /><rect
+                x="14"
+                y="14"
+                width="7"
+                height="7"
+                rx="2"
+              />
+            </svg>
+          </div>
+          <div><strong>{flow.app}</strong><span>{flow.host}</span></div>
+        </aside>
+      {/if}
       <section class={{ consent: stage === 'consent' }} aria-live="polite">
         {#if stage === 'loading'}
           <p>요청을 확인하고 있습니다.</p>
@@ -381,6 +382,7 @@
           </div>
         {:else if stage === 'account'}
           <h1>{session.login}의 패스키</h1>
+          {#if session.admin}<a href="/admin/theme">테마 편집</a>{/if}
           {#each account.items as item (item.id)}
             <article>
               <label>이름<input bind:value={item.name} maxlength="48" /></label>
@@ -450,6 +452,6 @@
         {/if}
         {#if error}<p role="alert">{error}</p>{/if}
       </section>
-    {/key}
-  </div>
+    </div>
+  {/key}
 </div>

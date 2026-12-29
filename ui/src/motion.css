@@ -157,8 +157,7 @@ main,
   .stagger .ready section:not(.consent) > .primary svg {
     animation-delay: 135ms;
   }
-  .scene[data-enter]:not([data-enter='none']) .ready,
-  .scene[data-enter]:not([data-enter='none']) .ready section {
+  .scene[data-enter]:not([data-enter='none']) .ready {
     animation: edge 520ms ease-out;
   }
   [data-feel='lively'] :is(button, input) {
@@ -175,7 +174,8 @@ main,
     translate: 0 calc(-3px * var(--power));
     box-shadow: 0 8px 20px color-mix(in srgb, var(--accent) 24%, transparent);
   }
-  [data-feel='lively'] button:enabled:active {
+  [data-feel='lively'] button:enabled:active,
+  [data-feel='lively'].press .primary {
     scale: 0.97;
     translate: 0 1px;
   }
@@ -195,7 +195,8 @@ main,
       scale 0.5s,
       opacity 0.55s;
   }
-  [data-feel='lively'] button:active::after {
+  [data-feel='lively'] button:active::after,
+  [data-feel='lively'].press .primary::after {
     scale: 0;
     opacity: 0.35;
     transition: none;
@@ -258,10 +259,10 @@ main,
   .paused *,
   .paused ::before,
   .paused ::after,
-  .paused ~ .panel,
-  .paused ~ .panel *,
-  .paused ~ .panel ::before,
-  .paused ~ .panel ::after {
+  .hiddenTab ~ .panel,
+  .hiddenTab ~ .panel *,
+  .hiddenTab ~ .panel ::before,
+  .hiddenTab ~ .panel ::after {
     animation-play-state: paused !important;
     transition: none !important;
   }
