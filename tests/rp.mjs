@@ -1,6 +1,6 @@
 // Run with node tests/rp.mjs [path to tkid]. All state stays in a disposable project subdirectory.
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createPublicKey, verify } from 'node:crypto'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -13,6 +13,9 @@ import { Authenticator } from './authenticator.mjs'
 const group = process.argv[3]
 const run = (...names) => !group || names.includes(group)
 const binary = resolve(process.argv[2] || 'target/debug/tkid')
+// The PKCE policy test disables the RP. Give it a separate database in the
+// standalone run, just as tests/http.rs does for the individual groups.
+if (!group) execFileSync(process.execPath, [process.argv[1], binary, 'pkce'], { stdio: 'inherit' })
 const dir = mkdtempSync(resolve('target/rp-'))
 const issuer = 'https://op.example.test'
 const addr = createServer().listen(0, '127.0.0.1')
@@ -606,7 +609,7 @@ try {
         2,
       )
     }
-    if (run('pkce')) {
+    if (group === 'pkce') {
       // 관리자가 PKCE 생략을 허용한 RP: 아예 안 보낸 요청만 통과, 일부라도 보내면 끝까지 검사
       const bare = { code_challenge: null, code_challenge_method: null }
       callback(await authorize(bare), 'invalid_request')
