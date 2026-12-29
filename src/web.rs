@@ -196,13 +196,35 @@ async fn guard(a: App, peer: IpAddr, mut req: Request, next: Next, rid: &str) ->
     } else {
         None
     };
-    req.extensions_mut().insert(Browser {
+    let browser_session = Browser {
         binding,
         sid,
         csrf,
         rid: rid.into(),
-    });
+    };
+    // Authorize before extracting potentially large JSON bodies or query parameters.
+    let editor = path == "/admin/theme" || path.starts_with("/api/v1/admin/themes");
+    let mut editor_actor = None;
+    if editor {
+        let mut db = a.pool.acquire().await?;
+        let Some(user) = session(&mut db, &browser_session)
+            .await?
+            .filter(|u| u.get("admin"))
+        else {
+            return Ok(StatusCode::FORBIDDEN.into_response());
+        };
+        if req.method() == Method::POST {
+            editor_actor = Some(user.get::<String, _>("id"));
+        }
+    }
+    req.extensions_mut().insert(browser_session);
     let mut res = next.run(req).await;
+    if let Some(actor) = editor_actor
+        && !res.status().is_success()
+    {
+        let mut db = a.pool.acquire().await?;
+        audit(&mut db, &actor, "", "theme-change", false, rid).await?;
+    }
     if check {
         let success = res.status().is_success();
         if !success {
@@ -266,7 +288,7 @@ async fn info(State(a): State<App>, axum::Extension(b): axum::Extension<Browser>
     let mut db = a.pool.acquire().await?;
     let user = session(&mut db, &b).await?;
     Ok(Json(
-        json!({"issuer":a.c.issuer,"csrf":b.csrf,"login":user.map(|u|u.get::<String,_>("login"))}),
+        json!({"issuer":a.c.issuer,"csrf":b.csrf,"admin":user.as_ref().is_some_and(|u|u.get::<bool,_>("admin")),"login":user.map(|u|u.get::<String,_>("login"))}),
     )
     .into_response())
 }
@@ -329,6 +351,18 @@ pub async fn serve(c: Config, pool: SqlitePool, root: [u8; 32]) -> Result<()> {
     let app = Router::new()
         .route("/", get(|| async { page() }))
         .route("/logout", post(logout))
+        .route("/admin/theme", get(|| async { page() }))
+        .route(
+            "/api/v1/admin/themes",
+            get(theme::editor::list)
+                .post(theme::editor::change)
+                .layer(DefaultBodyLimit::max(12 * 1024 * 1024)),
+        )
+        .route("/api/v1/admin/themes/{id}", get(theme::editor::read))
+        .route(
+            "/api/v1/admin/themes/{id}/export",
+            get(theme::editor::export),
+        )
         .route("/admin/preview", get(theme::preview))
         .route("/api/v1/theme", get(theme::settings))
         .route("/themes/{id}/{kind}", get(theme::asset))

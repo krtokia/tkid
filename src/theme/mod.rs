@@ -8,6 +8,7 @@ use axum::{
 };
 use serde::Deserialize;
 use std::path::PathBuf;
+pub mod editor;
 mod schema;
 use schema::Theme;
 
@@ -75,14 +76,29 @@ pub fn validate(dir: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
+async fn insert(db: &mut SqliteConnection, b: Bundle) -> Result<String> {
+    let id = uuid::Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO themes(id,name,manifest,image,font,checksum,created) VALUES(?,?,?,?,?,?,?)",
+    )
+    .bind(&id)
+    .bind(&b.theme.name)
+    .bind(&b.raw)
+    .bind(&b.image)
+    .bind(&b.font)
+    .bind(b.checksum().as_slice())
+    .bind(now())
+    .execute(db)
+    .await?;
+    Ok(id)
+}
+
 pub async fn manage(db: &mut SqliteConnection, cmd: Command) -> Result<(&'static str, String)> {
     let (event, id) = match cmd {
         Command::Validate { .. } => unreachable!(),
         Command::Import { dir } => {
             let b = schema::import(&dir)?;
-            let id = uuid::Uuid::new_v4().to_string();
-            sqlx::query("INSERT INTO themes(id,name,manifest,image,font,checksum,created) VALUES(?,?,?,?,?,?,?)")
-                .bind(&id).bind(&b.theme.name).bind(&b.raw).bind(&b.image).bind(&b.font).bind(b.checksum().as_slice()).bind(now()).execute(db).await?;
+            let id = insert(db, b).await?;
             return Ok(("theme-import", id));
         }
         Command::List => {

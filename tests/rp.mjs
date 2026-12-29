@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { createPublicKey, verify } from 'node:crypto'
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createServer } from 'node:net'
 import { once } from 'node:events'
@@ -260,6 +260,14 @@ try {
   if (group === 'themes') {
     const preview = '/admin/preview?theme=default&screen=login&mode=light'
     assert.equal((await http(preview)).status, 403)
+    const editor = 'admin/themes'
+    async function forbidden() {
+      assert.equal((await http('/admin/theme')).status, 403)
+      for (const suffix of ['', '/default', '/default/export'])
+        await api(editor + suffix, undefined, 403)
+      await api(editor, { action: 'reset' }, 403)
+    }
+    await forbidden()
     const current = async () => (await api('theme')).data.id
     assert.equal(await current(), 'default')
     const id = cli(['theme', 'import', resolve('examples/themes/noir')])
@@ -267,6 +275,57 @@ try {
     assert.equal((await http('/themes/' + id + '/style.css')).status, 403)
     cli(['theme', 'publish', id], false)
     await authenticate()
+    assert.equal((await http('/admin/theme')).status, 200)
+    assert.ok((await api(editor)).data.some((t) => t.active && t.id === 'default'))
+    assert.equal(
+      (
+        await http('/api/v1/' + editor, {
+          method: 'POST',
+          headers: { origin: issuer, 'content-type': 'application/json' },
+          body: '{"action":"reset"}',
+        })
+      ).status,
+      403,
+    )
+    await api(editor, { action: 'reset' }, 403, { origin: 'https://bad.test' })
+    for (const kind of ['image', 'font']) {
+      await api(
+        editor,
+        { action: 'upload', kind, data: Buffer.from('<svg/>').toString('base64') },
+        400,
+      )
+    }
+    await api(editor, { action: 'import', data: 'bm9wZQ==' }, 400)
+    mkdirSync(dir + '/legacy')
+    writeFileSync(dir + '/legacy/theme.toml', "schema_version=1\nname='old'")
+    const legacy = cli(['theme', 'import', dir + '/legacy'])
+    await api(editor, { action: 'publish', id: legacy })
+    assert.equal(await current(), legacy)
+    const theme = (await api(editor + '/' + legacy)).data
+    assert.equal(theme.motion.success, 'none')
+    theme.schema_version = 2
+    theme.motion.speed = 201
+    await api(editor, { action: 'save', theme, base: legacy }, 400)
+    theme.motion.speed = 100
+    const draft = (await api(editor, { action: 'save', theme, base: legacy })).data.id
+    assert.notEqual(draft, legacy)
+    await api(editor, { action: 'publish', id: draft })
+    for (const key of [legacy, draft]) await api(editor, { action: 'delete', id: key }, 409)
+    db.exec('UPDATE sessions SET auth_time=auth_time-301')
+    for (const change of [{ action: 'publish', id }, { action: 'rollback' }, { action: 'reset' }])
+      await api(editor, change, 428)
+    assert.equal(await current(), draft)
+    await authenticate()
+    await api(editor, { action: 'rollback' })
+    assert.equal(await current(), legacy)
+    await api(editor, { action: 'reset' })
+    await api(editor, { action: 'delete', id: draft })
+    assert.equal(
+      db
+        .prepare("SELECT COUNT(*) n FROM audit_events WHERE event='theme-delete' AND result='ok'")
+        .get().n,
+      1,
+    )
     for (const screen of ['login', 'enroll', 'consent', 'error', 'account']) {
       assert.equal(
         (await http('/admin/preview?theme=' + id + '&screen=' + screen + '&mode=dark')).status,
@@ -294,6 +353,7 @@ try {
     await session()
     await authenticate({}, {}, 200, viewer)
     assert.equal((await http(preview)).status, 403)
+    await forbidden()
     await api('theme?theme=default', undefined, 403)
     db.exec("UPDATE instance_state SET theme='default'")
     assert.equal((await http('/themes/' + id + '/style.css')).status, 403)

@@ -2,7 +2,7 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Cursor, path::Path};
 
-const MIB: usize = 1024 * 1024;
+pub(super) const MIB: usize = 1024 * 1024;
 pub const DEFAULT: &str = include_str!("default.toml");
 
 #[derive(Deserialize, Serialize)]
@@ -248,7 +248,8 @@ fn read(p: &Path, max: usize) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn picture(bytes: &[u8]) -> Result<Vec<u8>> {
+pub(super) fn picture(bytes: &[u8]) -> Result<Vec<u8>> {
+    ensure!(bytes.len() <= 6 * MIB);
     use image::{ImageFormat, ImageReader, Limits};
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     ensure!(matches!(
@@ -271,7 +272,8 @@ fn picture(bytes: &[u8]) -> Result<Vec<u8>> {
     Ok(out.into_inner())
 }
 
-fn font(bytes: &[u8]) -> Result<()> {
+pub(super) fn font(bytes: &[u8]) -> Result<()> {
+    ensure!(bytes.len() <= 2 * MIB);
     let sfnt = woff2_rs::decode_with_limits(
         bytes,
         &woff2_rs::Limits {

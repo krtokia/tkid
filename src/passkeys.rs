@@ -107,7 +107,7 @@ pub async fn redeem(
     Ok(response(&raw))
 }
 
-fn recent(user: &sqlx::sqlite::SqliteRow) -> bool {
+pub(crate) fn recent(user: &sqlx::sqlite::SqliteRow) -> bool {
     user.get::<&str, _>("method") == "passkey"
         && (0..300).contains(&(now() - user.get::<i64, _>("auth_time")))
 }
