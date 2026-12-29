@@ -125,3 +125,12 @@ target/debug/tkid user enroll guest --revoke-others
 ## 2026-12-29 추가: RP 별 PKCE 선택
 
 `tkid client add|set … --pkce-optional true` 로 비밀 있는 RP 에 한해 PKCE 를 안 보낸 인가 요청을 받는다(기본 false = 필수). PKCE 를 일부라도 보내면 기존처럼 S256 을 끝까지 검사한다. PKCE 없이 시작한 코드는 `challenge` 를 빈 문자열로 저장하고, 교환 때 `code_verifier` 가 오면 거절한다. 옵션 변경은 정책 번호를 올려 이전 코드·토큰·동의를 무효화한다. 공식 시험기와 PKCE 를 안 보내는 셀프호스팅 앱용이다. 같이 `--auth` 값을 `client_secret_basic`·`client_secret_post` 로 제한했다(전에는 아무 값이나 저장됐다).
+
+## 2026-12-29 추가: 적합성 시험 1차 결과 반영
+
+- 공식 스위트 5.3.6 Basic OP(`tkid-test`) 1차: 35개 중 PASSED 19 · WARNING 5 · REVIEW 4 · SKIPPED 5 · FAILED 2.
+- `claims` 파라미터를 거절하지 않고 무시한다(discovery 는 계속 `claims_parameter_supported: false`). claims-essential 실패 해결.
+- 앱으로 돌려보낼 수 없는 오류 화면에 원인을 보인다: 등록 안 된 client_id·redirect_uri 는 "앱으로 돌아갈 수 없습니다 … (invalid client_id or redirect_uri)". 서버는 고정 값만 `<main data-error>` 에 넣고 요청 값은 화면에 넣지 않는다.
+- 로그인한 상태로 `/` 에 오면 로그인 화면 대신 계정 화면을 보인다.
+- `tkid client disable <id>`: 앱을 끄고 비밀을 폐기한다. 정책 번호를 올려 기존 코드·토큰·동의가 무효가 된다.
+- 그대로 둔 경고: id_token 의 email(연동 앱 호환), profile 의 없는 표준 클레임(가짜 값 금지), acr 미발급, userinfo 본문 토큰 미지원.

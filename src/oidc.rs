@@ -103,8 +103,14 @@ fn callback(uri: &str, state: Option<&str>, k: &str, v: &str) -> Response {
     Redirect::to(&format!("{uri}{sep}{}", query.finish())).into_response()
 }
 
-fn local_error() -> Response {
-    (StatusCode::BAD_REQUEST, page()).into_response()
+/// 앱으로 돌려보낼 수 없는 오류. reason 은 고정된 내부 값만 쓴다(요청 값을 넣지 않는다).
+fn local_error(reason: &'static str) -> Response {
+    let html = page().0.replacen(
+        "<main></main>",
+        &format!("<main data-error=\"{reason}\"></main>"),
+        1,
+    );
+    (StatusCode::BAD_REQUEST, axum::response::Html(html)).into_response()
 }
 
 fn validate(p: &Params, allowed: &str, pkce_optional: bool) -> Result<Option<i64>, &'static str> {
@@ -122,8 +128,8 @@ fn validate(p: &Params, allowed: &str, pkce_optional: bool) -> Result<Option<i64
     let skip_pkce = pkce_optional
         && !p.contains_key("code_challenge")
         && !p.contains_key("code_challenge_method");
-    if p.contains_key("claims")
-        || p.get("response_mode").is_some_and(|s| s != "query")
+    // claims 파라미터는 지원하지 않는다(discovery false). OIDC Core 상 무시하고 진행한다.
+    if p.get("response_mode").is_some_and(|s| s != "query")
         || (!skip_pkce
             && (get(p, "code_challenge_method") != "S256"
                 || challenge.len() != 43
@@ -164,10 +170,10 @@ pub async fn authorize(
     } else if method == Method::POST && query.is_none() && form(&h) {
         &body[..]
     } else {
-        return Ok(local_error());
+        return Ok(local_error("request"));
     };
     let Ok(p) = parse(raw) else {
-        return Ok(local_error());
+        return Ok(local_error("request"));
     };
     let id = get(&p, "client_id");
     let uri = get(&p, "redirect_uri");
@@ -184,7 +190,7 @@ pub async fn authorize(
     .fetch_optional(&mut *tx)
     .await?
     else {
-        return Ok(local_error());
+        return Ok(local_error("redirect_uri"));
     };
     let error = |e: &str| callback(uri, state, "error", e);
     let age = match validate(&p, client.get("scopes"), client.get("pkce_optional")) {

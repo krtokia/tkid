@@ -446,6 +446,11 @@ try {
     assert.equal(doc.issuer, issuer)
     assert.deepEqual(doc.code_challenge_methods_supported, ['S256'])
     callback(await authorize({ prompt: 'none' }), 'login_required')
+    if (run('claims')) {
+      // claims 파라미터는 지원하지 않지만 거절하지 않는다(invalid_request 가 아니라 정상 흐름)
+      const claims = JSON.stringify({ userinfo: { name: { essential: true } } })
+      callback(await authorize({ prompt: 'none', claims }), 'login_required')
+    }
     if (run('redirect')) {
       for (const redirect_uri of [
         uri.replace('test', 'test.invalid'),
@@ -457,7 +462,15 @@ try {
         const r = await authorize({ redirect_uri })
         assert.equal(r.status, 400)
         assert.equal(r.loc, null)
+        assert.ok(r.data.includes('<main data-error="redirect_uri">'))
       }
+      const broken = await http('/authorize?' + new URLSearchParams(params), {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: 'x=1',
+      })
+      assert.equal(broken.status, 400)
+      assert.ok(broken.data.includes('<main data-error="request">'))
       assert.ok(
         (await authorize({ redirect_uri: local, prompt: 'none' })).loc.startsWith(local + '?'),
       )
@@ -553,6 +566,20 @@ try {
       cli(['client', 'set', 'rp', '--pkce-optional', 'false'])
       callback(await authorize(bare), 'invalid_request')
       cli(['client', 'set', 'rp', '--auth', 'none'], false)
+      // 앱 끄기: 이미 받은 토큰·새 로그인·코드 교환 모두 막힌다
+      const before = await exchange(
+        callback(await consent(await flow(await authorize(), 'consent'), true)),
+      )
+      assert.equal(before.status, 200)
+      const pending = callback(await authorize({ prompt: 'none' }))
+      cli(['client', 'disable', 'rp'])
+      assert.ok(cli(['client', 'list']).includes('active=false'))
+      cli(['client', 'disable', 'rp'], false)
+      assert.equal((await info(before.data.access_token)).status, 401)
+      assert.equal((await exchange(pending)).data.error, 'invalid_client')
+      const gone = await authorize()
+      assert.equal(gone.status, 400)
+      assert.ok(gone.data.includes('<main data-error="redirect_uri">'))
     }
     if (run('prompt')) {
       await flow(await authorize({ max_age: 0 }), 'login')

@@ -18,6 +18,8 @@
   const english = navigator.language.startsWith('en')
   let copy = $state({})
   const id = path.startsWith('/flow/') ? path.split('/')[2] : null
+  // 서버가 앱으로 돌려보내지 못한 오류의 종류(고정 값)
+  const reason = document.querySelector('main')?.dataset.error
 
   async function api(url, data, method = 'POST') {
     if (preview && !url.startsWith('theme?')) throw new Error('미리보기')
@@ -61,7 +63,7 @@
         if (['authenticated', 'allowed', 'denied'].includes(flow.stage)) return proceed()
         stage = flow.stage
       } else if (path === '/enroll') stage = 'enroll'
-      else if (path === '/account' && session.login) {
+      else if ((path === '/account' || path === '/') && session.login) {
         account = await api('passkeys')
         stage = 'account'
       } else if (path === '/' || path === '/account') stage = 'login'
@@ -366,6 +368,13 @@
     {:else if stage === 'done'}
       <h1>로그인 완료</h1>
       <a href="/account">내 패스키 관리</a>
+    {:else if reason === 'redirect_uri'}
+      <h1>앱으로 돌아갈 수 없습니다</h1>
+      <p>
+        등록되지 않은 앱이거나, 돌아갈 주소(redirect_uri)가 등록된 주소와 다릅니다. 안전을 위해
+        앱으로 돌려보내지 않았습니다.
+      </p>
+      <p><small>invalid client_id or redirect_uri</small></p>
     {:else}
       <h1>요청을 처리할 수 없습니다</h1>
       <p>요청이 잘못되었거나 만료되었습니다. 사용하던 앱에서 다시 시작하세요.</p>

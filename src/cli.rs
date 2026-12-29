@@ -76,6 +76,10 @@ pub enum Client {
     RotateSecret {
         id: String,
     },
+    /// 앱을 끈다: 새 로그인·토큰 교환·기존 토큰 사용이 모두 막히고 비밀도 폐기된다
+    Disable {
+        id: String,
+    },
     List,
 }
 
@@ -439,7 +443,7 @@ pub async fn run(args: Args, pool: &SqlitePool, c: &Config, root: &[u8]) -> Resu
                 .await?
                 {
                     println!(
-                        "{} {} {} {} {} first_party={} skip_consent={} require_verified={} pkce_optional={}",
+                        "{} {} {} {} {} first_party={} skip_consent={} require_verified={} pkce_optional={} active={}",
                         r.get::<String, _>("id"),
                         r.get::<String, _>("name"),
                         r.get::<String, _>("uri"),
@@ -448,7 +452,8 @@ pub async fn run(args: Args, pool: &SqlitePool, c: &Config, root: &[u8]) -> Resu
                         r.get::<bool, _>("first_party"),
                         r.get::<bool, _>("skip_consent"),
                         r.get::<bool, _>("require_verified"),
-                        r.get::<bool, _>("pkce_optional")
+                        r.get::<bool, _>("pkce_optional"),
+                        r.get::<bool, _>("active")
                     );
                 }
                 return Ok(());
@@ -456,6 +461,21 @@ pub async fn run(args: Args, pool: &SqlitePool, c: &Config, root: &[u8]) -> Resu
             Client::Set { id, options } => {
                 policy(db, &id, options).await?;
                 ("client-set", id)
+            }
+            Client::Disable { id } => {
+                ensure!(
+                    sqlx::query(
+                        "UPDATE clients SET active=0,secret=?,policy=policy+1 WHERE id=? AND active"
+                    )
+                    .bind(digest("client", &random()?))
+                    .bind(&id)
+                    .execute(&mut *db)
+                    .await?
+                    .rows_affected()
+                        == 1,
+                    "no active client"
+                );
+                ("client-disable", id)
             }
             Client::RotateSecret { id } => {
                 let secret = random()?;
