@@ -25,7 +25,7 @@ cargo build --locked
 node tests/rp.mjs
 ```
 
-위 명령을 모두 통과했다. `cargo test`는 Rust 단위 시험 12개와 HTTP 통합 시험 15개를 실행한다. 영역마다 별도 서버와 DB를 쓴다. 예를 들어 `cargo test --test http account_keys`로 계정 시험만 재현한다. 마지막 명령은 기존 1단계 전체 RP 흐름을 실행한다. `TKID_TEST_ISSUER=http://localhost:3000 node tests/rp.mjs`로 로컬 개발용 issuer에서도 같은 흐름을 확인했다([로컬에서 화면 고치기](LOCAL-DEV.md)). 앱을 비활성화하는 PKCE 정책 시험은 다음 로그인 시험에 영향을 주지 않도록 별도 DB로 실행한다. 스크립트가 target 아래에 일회용 SQLite와 시험용 키 파일을 만들고 루프백의 임시 포트에서 `tkid serve`를 직접 실행한다. 완료 후 프로세스와 임시 자료를 정리한다. 별도 인증서나 외부 서비스, 서버의 인증 우회 기능이 필요 없다.
+위 명령을 모두 통과했다. `cargo test`는 Rust 단위 시험 12개와 HTTP 통합 시험 16개를 실행한다. 영역마다 별도 서버와 DB를 쓴다. 예를 들어 `cargo test --test http account_keys`로 계정 시험만 재현한다. 마지막 명령은 기존 1단계 전체 RP 흐름을 실행한다. `TKID_TEST_ISSUER=http://localhost:3000 node tests/rp.mjs`로 로컬 개발용 issuer에서도 같은 흐름을 확인했다([로컬에서 화면 고치기](LOCAL-DEV.md)). 앱을 비활성화하는 PKCE 정책 시험은 다음 로그인 시험에 영향을 주지 않도록 별도 DB로 실행한다. 스크립트가 target 아래에 일회용 SQLite와 시험용 키 파일을 만들고 루프백의 임시 포트에서 `tkid serve`를 직접 실행한다. 완료 후 프로세스와 임시 자료를 정리한다. 별도 인증서나 외부 서비스, 서버의 인증 우회 기능이 필요 없다.
 
 ## 설정과 실행
 

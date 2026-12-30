@@ -421,8 +421,67 @@ pub async fn list(db: &mut SqliteConnection, uid: &str) -> Result<Vec<Value>> {
 pub async fn account(State(a): State<App>, Extension(b): Extension<Browser>) -> Reply {
     let mut db = a.pool.acquire().await?;
     let user = session(&mut db, &b).await?.context("login")?;
-    let items = list(&mut db, user.get("id")).await?;
-    Ok(Json(json!({"recent":recent(&user),"items":items})).into_response())
+    let uid: &str = user.get("id");
+    let items = list(&mut db, uid).await?;
+    // 본인이 허용해 둔 앱. 꺼진 앱과 철회한 동의는 뺀다.
+    let apps: Vec<Value> = sqlx::query(
+        "SELECT c.id,c.name,n.scopes,n.granted
+         FROM consents n
+         JOIN clients c ON c.id=n.client_id
+         WHERE n.user_id=? AND n.revoked IS NULL AND c.active
+         ORDER BY n.granted DESC,c.id
+         LIMIT 100",
+    )
+    .bind(uid)
+    .fetch_all(&mut *db)
+    .await?
+    .iter()
+    .map(|r| {
+        json!({
+            "id":r.get::<&str,_>("id"),
+            "name":r.get::<&str,_>("name"),
+            "scopes":r.get::<&str,_>("scopes"),
+            "granted":r.get::<i64,_>("granted")
+        })
+    })
+    .collect();
+    // 본인이 한 일만, 정해진 종류만 보여 준다. 요청 ID 같은 내부 값은 내보내지 않는다.
+    let activity: Vec<Value> = sqlx::query(
+        "SELECT a.event,a.result,a.at,c.name app
+         FROM audit_events a
+         LEFT JOIN clients c ON a.event IN ('consent','consent-revoke') AND c.id=a.target
+         WHERE a.actor=? AND a.event IN
+          ('login','logout','register','passkey-rename','passkey-delete','consent','consent-revoke')
+         ORDER BY a.id DESC
+         LIMIT 12",
+    )
+    .bind(uid)
+    .fetch_all(&mut *db)
+    .await?
+    .iter()
+    .map(|r| {
+        json!({
+            "event":r.get::<&str,_>("event"),
+            "ok":r.get::<&str,_>("result")=="ok",
+            "at":r.get::<i64,_>("at"),
+            "app":r.get::<Option<&str>,_>("app")
+        })
+    })
+    .collect();
+    Ok(Json(json!({
+        "recent":recent(&user),
+        "items":items,
+        "user":{
+            "login":user.get::<&str,_>("login"),
+            "name":user.get::<&str,_>("name"),
+            "email":user.get::<&str,_>("email"),
+            "verified":user.get::<Option<i64>,_>("verified_at").is_some(),
+            "admin":user.get::<bool,_>("admin")
+        },
+        "apps":apps,
+        "activity":activity
+    }))
+    .into_response())
 }
 
 #[derive(Deserialize)]

@@ -20,6 +20,7 @@
     busy = $state(false),
     named = $state(false)
   let account = $state({ items: [] })
+  const who = $derived(account.user ?? { login: session.login ?? '', name: session.login ?? '' })
   let controller
   const path = location.pathname
   const preview = $derived(!!demo || path === '/admin/preview')
@@ -115,7 +116,22 @@
       }
     account = {
       recent: true,
-      items: [{ id: 'example', name: '내 휴대폰', created: 1780272000, last_used: 1798156800 }],
+      items: [
+        { id: 'example', name: '내 휴대폰', created: 1780272000, last_used: 1798156800 },
+        { id: 'laptop', name: '노트북', created: 1787616000, last_used: 1797984000 },
+      ],
+      user: { login: 'minji', name: '김민지', email: 'minji@example.test', verified: true },
+      apps: [
+        { id: 'notes', name: '모아 노트', scopes: 'openid profile email', granted: 1787616000 },
+        { id: 'photos', name: '사진첩', scopes: 'openid profile', granted: 1793664000 },
+      ],
+      activity: [
+        { event: 'login', ok: true, at: 1798156800 },
+        { event: 'consent', ok: true, at: 1793664000, app: '사진첩' },
+        { event: 'passkey-rename', ok: true, at: 1787619600 },
+        { event: 'register', ok: true, at: 1787616000 },
+        { event: 'consent', ok: false, at: 1785024000, app: '가계부' },
+      ],
     }
   }
   $effect(() => {
@@ -202,6 +218,35 @@
       busy = false
     }
   }
+  async function revoke(app) {
+    if (!confirm(app.name + ' 앱에 준 허용을 취소할까요? 다음에 로그인할 때 다시 묻습니다.')) return
+    busy = true
+    error = ''
+    try {
+      await api('consents/' + encodeURIComponent(app.id), {}, 'DELETE')
+      account = await api('passkeys')
+    } catch (e) {
+      error = e.message
+    } finally {
+      busy = false
+    }
+  }
+  const events = {
+    login: '로그인',
+    logout: '로그아웃',
+    register: '패스키 등록',
+    'passkey-rename': '패스키 이름 변경',
+    'passkey-delete': '패스키 삭제',
+  }
+  function happened(e) {
+    const app = e.app ?? '앱'
+    if (e.event === 'consent') return app + (e.ok ? ' 허용' : ' 거절')
+    if (e.event === 'consent-revoke') return app + ' 허용 취소'
+    return (events[e.event] ?? e.event) + (e.ok ? '' : ' 실패')
+  }
+  function moment(t) {
+    return new Date(t * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+  }
   async function logout() {
     busy = true
     try {
@@ -243,12 +288,124 @@
   }
 </script>
 
+{#snippet accountPage()}
+  <div class="who">
+    <div class="avatar" aria-hidden="true">{[...who.name][0]?.toUpperCase()}</div>
+    <div class="who-text">
+      <h1>{who.name}</h1>
+      <p>{who.login}{#if who.email}&nbsp;· {who.email}{/if}</p>
+    </div>
+    <div class="tags">
+      {#if who.verified}<span class="tag">이메일 확인됨</span>{/if}
+      {#if session.admin}<a class="chip" href="/admin/theme">테마 편집</a>{/if}
+    </div>
+  </div>
+
+  <div class="block">
+    <h2>패스키 <span class="count">{account.items.length}</span></h2>
+    <p class="hint">이 계정으로 로그인할 수 있는 기기입니다.</p>
+    {#each account.items as item (item.id)}
+      <article class="key">
+        <div class="key-icon" aria-hidden="true">
+          <svg
+            width="22"
+            height="22"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.9"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <circle cx="8" cy="15" r="4.5" /><path d="m11.2 11.8 8.3-8.3M16 7l3 3M13.5 9.5l2 2" />
+          </svg>
+        </div>
+        <label>이름<input bind:value={item.name} maxlength="48" /></label>
+        <dl>
+          <div><dt>만든 날</dt><dd>{date(item.created)}</dd></div>
+          <div><dt>마지막 사용</dt><dd>{date(item.last_used)}</dd></div>
+        </dl>
+        <div class="actions">
+          <button
+            class="secondary"
+            disabled={busy || !item.name.trim()}
+            onclick={() => changeKey(item, false)}
+          >
+            이름 저장
+          </button>
+          <button
+            class="secondary"
+            disabled={busy || !account.recent || account.items.length === 1}
+            onclick={() => changeKey(item, true)}
+          >
+            삭제
+          </button>
+        </div>
+      </article>
+    {/each}
+    {#if account.recent}
+      <button disabled={busy} onclick={() => authenticate(false, false, true)}>패스키 추가</button>
+    {:else}
+      <p class="hint">추가하거나 삭제하려면 다시 인증하세요.</p>
+      <button
+        disabled={busy}
+        onclick={() => {
+          login = session.login
+          authenticate(false, true)
+        }}
+      >
+        다시 인증
+      </button>
+    {/if}
+  </div>
+
+  <div class="block">
+    <h2>허용한 앱 <span class="count">{account.apps?.length ?? 0}</span></h2>
+    <p class="hint">내 계정 정보를 받아 가도록 허용한 앱입니다.</p>
+    {#each account.apps ?? [] as app (app.id)}
+      <div class="line">
+        <div class="app-icon" aria-hidden="true">{[...app.name][0].toUpperCase()}</div>
+        <div class="line-text">
+          <strong>{app.name}</strong>
+          <span>
+            {app.scopes
+              .split(' ')
+              .map((s) => labels[s] ?? s)
+              .join(', ')}
+          </span>
+          <span>{date(app.granted)} 허용</span>
+        </div>
+        <button class="secondary" disabled={busy} onclick={() => revoke(app)}>허용 취소</button>
+      </div>
+    {:else}
+      <p class="empty">아직 허용한 앱이 없습니다.</p>
+    {/each}
+  </div>
+
+  <div class="block">
+    <h2>최근 활동</h2>
+    <p class="hint">이 계정에서 일어난 최근 일입니다. 모르는 기록이 있으면 관리자에게 알리세요.</p>
+    {#each account.activity ?? [] as e}
+      <div class="line log">
+        <i class={{ bad: !e.ok }} aria-hidden="true"></i>
+        <span class="line-text">{happened(e)}</span>
+        <time>{moment(e.at)}</time>
+      </div>
+    {:else}
+      <p class="empty">기록이 없습니다.</p>
+    {/each}
+  </div>
+
+  <button class="text" disabled={busy} onclick={logout}>로그아웃</button>
+{/snippet}
+
 <div
   class={[
     'scene',
     {
-      split: layout.placement === 'split',
-      top: layout.mobile === 'top',
+      split: layout.placement === 'split' && stage !== 'account',
+      top: layout.mobile === 'top' && stage !== 'account',
+      wide: stage === 'account',
       stagger: motion.stagger,
       verifying,
       press: phase === 'press',
@@ -260,7 +417,7 @@
 >
   <Backdrop {motion} image={demo?.image} />
   {#key stage}
-    <div class={['panel', { ready: stage !== 'loading' }]} inert={preview}>
+    <div class={['panel', { ready: stage !== 'loading', page: stage === 'account' }]} inert={preview}>
       <header>
         <div class="brand">
           <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
@@ -361,67 +518,7 @@
             <button disabled={busy} onclick={() => decide(true)}>허용</button>
           </div>
         {:else if stage === 'account'}
-          <h1>{session.login}의 패스키</h1>
-          <p class="lede">
-            이 계정에 등록된 패스키 {account.items.length}개
-            {#if session.admin}<a class="chip" href="/admin/theme">테마 편집</a>{/if}
-          </p>
-          {#each account.items as item (item.id)}
-            <article class="key">
-              <div class="key-icon" aria-hidden="true">
-                <svg
-                  width="22"
-                  height="22"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.9"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
-                  <circle cx="8" cy="15" r="4.5" /><path d="m11.2 11.8 8.3-8.3M16 7l3 3M13.5 9.5l2 2" />
-                </svg>
-              </div>
-              <label>이름<input bind:value={item.name} maxlength="48" /></label>
-              <dl>
-                <div><dt>만든 날</dt><dd>{date(item.created)}</dd></div>
-                <div><dt>마지막 사용</dt><dd>{date(item.last_used)}</dd></div>
-              </dl>
-              <div class="actions">
-                <button
-                  class="secondary"
-                  disabled={busy || !item.name.trim()}
-                  onclick={() => changeKey(item, false)}
-                >
-                  이름 저장
-                </button>
-                <button
-                  class="secondary"
-                  disabled={busy || !account.recent || account.items.length === 1}
-                  onclick={() => changeKey(item, true)}
-                >
-                  삭제
-                </button>
-              </div>
-            </article>
-          {/each}
-          {#if account.recent}
-            <button disabled={busy} onclick={() => authenticate(false, false, true)}>
-              패스키 추가
-            </button>
-          {:else}
-            <p>추가하거나 삭제하려면 다시 인증하세요.</p>
-            <button
-              disabled={busy}
-              onclick={() => {
-                login = session.login
-                authenticate(false, true)
-              }}
-            >
-              다시 인증
-            </button>
-          {/if}
-          <button class="text" disabled={busy} onclick={logout}>로그아웃</button>
+          {@render accountPage()}
         {:else if stage === 'done'}
           <div class="state">
             <div

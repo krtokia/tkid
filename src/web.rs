@@ -416,6 +416,10 @@ pub async fn serve(c: Config, pool: SqlitePool, root: [u8; 32]) -> Result<()> {
             "/api/v1/passkeys/{id}",
             axum::routing::delete(p::delete).patch(p::rename),
         )
+        .route(
+            "/api/v1/consents/{client}",
+            axum::routing::delete(o::revoke_consent),
+        )
         .route("/enroll", get(|| async { page() }))
         .route("/flow/{id}", get(|| async { page() }))
         .route(

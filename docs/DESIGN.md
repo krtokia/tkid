@@ -138,6 +138,7 @@ crates.io의 철회되지 않은 최신 정식 배포판을 docs.rs와 대조했
 | POST `/enrollments/redeem` | 초기 관리자, 초대 또는 기존 사용자 재등록 토큰을 한 번 소비해 대상이 고정된 등록 전용 세션을 연다. |
 | POST `/login/passkey/options`, `/login/passkey/finish` | 기기의 계정 선택으로 인증을 시작한다. 로그인명 입력은 예비 경로다. 서명 검증 후 세션을 교체한다. 재인증은 대상 동작과 현재 사용자에 묶는다. |
 | GET `/passkeys`, POST `/passkeys/register/options`, `/passkeys/register/finish`, PATCH·DELETE `/passkeys/{id}` | 본인 기기만 관리한다. 등록 전용 세션은 새 키 추가만 허용한다. 일반 세션에서 추가와 삭제에는 5분 이내 UV 인증이 필요하다. |
+| DELETE `/consents/{client_id}` | 본인이 앱에 준 동의를 거둔다. 그 앱에 내준 액세스 토큰과 미교환 코드도 함께 없애고 감사에 남긴다. 다음 로그인 때 동의를 다시 묻는다. GET `/passkeys`는 계정 페이지용으로 본인 정보(로그인명·이름·이메일·확인 여부), 허용한 앱, 본인이 한 최근 활동 12건(종류·결과·시각·앱 이름)을 함께 돌려준다. |
 | POST `/flows/{id}/consent`, POST `/logout`(이 경로만 /api/v1 접두사 없음) | 서버에 기록한 범위에 허용/거절하거나 현재 세션과 연결된 토큰을 폐기한다. |
 | GET `/recovery`, POST `/recovery/generate`, DELETE `/recovery`, POST `/login/recovery` (v0.2) | 남은 개수 조회, 새 묶음 발급, 전체 폐기, 로그인명과 코드로 복구를 수행한다. |
 | POST `/login/password`, `/login/totp`, PUT `/password`, POST `/totp/setup`, `/totp/confirm`, DELETE `/totp` (선택) | 패스키로 재인증한 뒤 두 요소를 등록한다. 로그인 1단계에서는 TOTP 확인용 거래만 발급한다. |

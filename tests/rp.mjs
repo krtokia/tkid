@@ -461,6 +461,34 @@ try {
     cookies = old
     assert.equal((await session()).login, null)
   }
+  if (group === 'account_view') {
+    await authenticate()
+    const code = callback(await consent(await flow(await authorize(), 'consent'), true))
+    const access = (await exchange(code)).data.access_token
+    assert.equal((await info(access)).status, 200)
+    const view = (await api('passkeys')).data
+    assert.equal(view.user.login, 'admin')
+    assert.equal(view.user.admin, true)
+    assert.equal(view.user.verified, true)
+    assert.match(view.user.email, /@/)
+    assert.deepEqual(
+      view.apps.map((a) => [a.id, a.name]),
+      [['rp', '시험 앱']],
+    )
+    assert.ok(view.activity.some((e) => e.event === 'consent' && e.ok && e.app === '시험 앱'))
+    assert.ok(view.activity.some((e) => e.event === 'login' && e.ok))
+    for (const e of view.activity) assert.equal(Object.keys(e).sort().join(), 'app,at,event,ok')
+    await api('consents/rp', {}, 403, { 'x-csrf-token': 'wrong' }, 'DELETE')
+    await api('consents/unknown', {}, 400, {}, 'DELETE')
+    assert.equal((await info(access)).status, 200)
+    await api('consents/rp', {}, 200, {}, 'DELETE')
+    await api('consents/rp', {}, 400, {}, 'DELETE')
+    assert.equal((await info(access)).status, 401)
+    const after = (await api('passkeys')).data
+    assert.equal(after.apps.length, 0)
+    assert.equal(after.activity[0].event, 'consent-revoke')
+    await flow(await authorize(), 'consent')
+  }
   if (group === 'account_keys') {
     const second = new Authenticator(issuer)
     await api(reg + 'options', {}, 400)

@@ -30,6 +30,7 @@ rp_tests!(
     backup_restore,
     themes,
     account_keys,
+    account_view,
     user_enroll,
     session_csrf,
     backoff_proxy
