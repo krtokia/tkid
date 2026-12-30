@@ -112,9 +112,37 @@ pub(crate) fn recent(user: &sqlx::sqlite::SqliteRow) -> bool {
         && (0..300).contains(&(now() - user.get::<i64, _>("auth_time")))
 }
 
-async fn enrollment(db: &mut SqliteConnection, b: &Browser) -> Result<sqlx::sqlite::SqliteRow> {
+/// 패스키가 하나도 없는 계정은 비밀번호가 유일한 수단이다. 그런 계정에서는 방금 한
+/// 비밀번호 로그인도 재인증으로 쳐서 첫 패스키를 추가할 수 있게 한다.
+pub(crate) async fn fresh(
+    db: &mut SqliteConnection,
+    user: &sqlx::sqlite::SqliteRow,
+) -> Result<bool> {
+    if recent(user) {
+        return Ok(true);
+    }
+    if user.get::<&str, _>("method") != "password"
+        || !(0..300).contains(&(now() - user.get::<i64, _>("auth_time")))
+    {
+        return Ok(false);
+    }
+    keyless(db, user.get("id")).await
+}
+
+pub(crate) async fn keyless(db: &mut SqliteConnection, uid: &str) -> Result<bool> {
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM passkeys WHERE user_id=?")
+        .bind(uid)
+        .fetch_one(db)
+        .await?;
+    Ok(n == 0)
+}
+
+pub(crate) async fn enrollment(
+    db: &mut SqliteConnection,
+    b: &Browser,
+) -> Result<sqlx::sqlite::SqliteRow> {
     if let Some(user) = session(db, b).await? {
-        ensure!(recent(&user), "reauthenticate");
+        ensure!(fresh(db, &user).await?, "reauthenticate");
         return Ok(sqlx::query("SELECT id user_id,login,name,0 admin,1 existing_user,0 revoke_others,1 self_service FROM users WHERE id=?")
             .bind(user.get::<&str,_>("id")).fetch_one(db).await?);
     }
@@ -251,7 +279,7 @@ pub async fn registered(
     })
 }
 
-async fn revoke(db: &mut SqliteConnection, b: &Browser) -> Result<()> {
+pub(crate) async fn revoke(db: &mut SqliteConnection, b: &Browser) -> Result<()> {
     sqlx::query("UPDATE sessions SET revoked=? WHERE hash=? AND revoked IS NULL")
         .bind(now())
         .bind(&b.sid)
@@ -500,7 +528,7 @@ pub async fn account(State(a): State<App>, Extension(b): Extension<Browser>) -> 
         .await?
         .map(|r| r.get("changed"));
     Ok(Json(json!({
-        "recent":recent(&user),
+        "recent":fresh(&mut db, &user).await?,
         "items":items,
         "user":{
             "login":user.get::<&str,_>("login"),
@@ -510,7 +538,13 @@ pub async fn account(State(a): State<App>, Extension(b): Extension<Browser>) -> 
             "admin":user.get::<bool,_>("admin")
         },
         "apps":apps,
-        "password":{"enabled":a.c.password_login,"set":changed.is_some(),"changed":changed},
+        "password":{
+            "enabled":a.c.password_login,
+            "set":changed.is_some(),
+            "changed":changed,
+            // 패스키가 없는 계정은 지금 비밀번호를 대고 바꾼다.
+            "current":!recent(&user) && items.is_empty()
+        },
         "activity":activity
     }))
     .into_response())

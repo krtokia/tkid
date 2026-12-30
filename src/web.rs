@@ -488,6 +488,10 @@ pub async fn serve(c: Config, pool: SqlitePool, root: [u8; 32]) -> Result<()> {
         )
         .route("/api/v1/session", get(info))
         .route("/api/v1/enrollments/redeem", post(p::redeem))
+        .route(
+            "/api/v1/enrollments/password",
+            post(crate::password::enroll),
+        )
         .route("/api/v1/passkeys/register/options", post(p::register))
         .route("/api/v1/passkeys/register/finish", post(p::registered))
         .route("/api/v1/login/passkey/options", post(p::login))

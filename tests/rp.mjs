@@ -507,6 +507,7 @@ try {
       enabled: false,
       set: false,
       changed: null,
+      current: false,
     })
     await api('password', { password: good }, 400, {}, 'PUT')
     await api('login/password', byPassword, 400)
@@ -572,6 +573,39 @@ try {
     cookies = {}
     await session()
     await api('login/password', { login: 'admin', password: good + ' 2' }, 400)
+    // 초대받은 사람이 패스키 없이 비밀번호만으로 등록한다.
+    await sleep(1100)
+    await api(redeem, { token: cli(['user', 'invite', 'guest', 'guest@example.test']) })
+    await session()
+    await api('enrollments/password', { password: 'too short' }, 400)
+    await api('enrollments/password', { password: good })
+    assert.equal((await session()).login, null)
+    await api('enrollments/password', { password: good }, 400)
+    await api('login/password', { login: 'guest', password: good })
+    await session()
+    let guest = (await api('passkeys')).data
+    assert.equal(guest.items.length, 0)
+    assert.equal(guest.recent, true)
+    assert.equal(guest.password.current, true)
+    // 패스키가 없으니 지금 비밀번호를 대고 바꾼다. 지금 세션은 남는다. 지울 수는 없다.
+    await api('password', { password: good + ' 3' }, 400, {}, 'PUT')
+    await api('password', { password: good + ' 3', current: good + '!' }, 400, {}, 'PUT')
+    await api('password', { password: good + ' 3', current: good }, 200, {}, 'PUT')
+    assert.equal((await session()).login, 'guest')
+    await api('password', {}, 400, {}, 'DELETE')
+    // 방금 로그인한 비밀번호 세션에서 첫 패스키를 추가한다. 그 뒤로는 다시 약한 세션이다.
+    const first = new Authenticator(issuer)
+    await api(reg + 'finish', first.respond((await api(reg + 'options', {})).data))
+    guest = (await api('passkeys')).data
+    assert.equal(guest.items.length, 1)
+    assert.equal(guest.recent, false)
+    assert.equal(guest.password.current, false)
+    await api(reg + 'options', {}, 400)
+    await api('password', { password: good, current: good + ' 3' }, 400, {}, 'PUT')
+    // 관리자 재등록 토큰으로는 비밀번호를 정할 수 없다.
+    await api(redeem, { token: cli(['user', 'enroll', 'admin']) })
+    await session()
+    await api('enrollments/password', { password: good }, 400)
   }
   if (group === 'account_keys') {
     const second = new Authenticator(issuer)

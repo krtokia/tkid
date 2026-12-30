@@ -20,7 +20,8 @@
     busy = $state(false),
     named = $state(false),
     typed = $state(false),
-    secret = $state('')
+    secret = $state(''),
+    before = $state('')
   let account = $state({ items: [] })
   const who = $derived(account.user ?? { login: session.login ?? '', name: session.login ?? '' })
   let controller
@@ -237,14 +238,27 @@
       busy = false
     }
   }
+  // 초대받은 사람이 패스키 대신 비밀번호로 등록을 마친다.
+  async function enrollPassword() {
+    busy = true
+    error = ''
+    try {
+      await api('enrollments/password', { password: secret })
+      secret = ''
+      location.replace('/')
+    } catch (e) {
+      error = e.message
+      busy = false
+    }
+  }
   async function password(remove) {
     if (remove && !confirm('비밀번호를 삭제할까요? 패스키로만 로그인하게 됩니다.')) return
     busy = true
     error = ''
     try {
       if (remove) await api('password', {}, 'DELETE')
-      else await api('password', { password: secret }, 'PUT')
-      secret = ''
+      else await api('password', { password: secret, current: before || undefined }, 'PUT')
+      secret = before = ''
       account = await api('passkeys')
     } catch (e) {
       error = e.message
@@ -386,6 +400,8 @@
     {/each}
     {#if account.recent}
       <button disabled={busy} onclick={() => authenticate(false, false, true)}>패스키 추가</button>
+    {:else if !account.items.length}
+      <p class="hint">패스키를 추가하려면 로그아웃한 뒤 다시 로그인하세요.</p>
     {:else}
       <p class="hint">추가하거나 삭제하려면 다시 인증하세요.</p>
       <button
@@ -405,15 +421,15 @@
       <h2>비밀번호</h2>
       <p class="hint">
         패스키를 쓸 수 없는 기기에서 로그인명과 비밀번호로 로그인합니다. 패스키보다 약하니 다른
-        곳에서 쓰지 않는 긴 비밀번호를 쓰세요. 비밀번호로 로그인하면 패스키와 비밀번호는 바꿀 수
-        없습니다.
+        곳에서 쓰지 않는 긴 비밀번호를 쓰세요. 패스키가 있는 계정은 비밀번호로 로그인한 상태에서
+        패스키와 비밀번호를 바꿀 수 없습니다.
       </p>
       <div class="line">
         <div class="line-text">
           <strong>{account.password.set ? '설정됨' : '설정하지 않음'}</strong>
           {#if account.password.set}<span>{date(account.password.changed)} 변경</span>{/if}
         </div>
-        {#if account.password.set}
+        {#if account.password.set && account.items.length}
           <button
             class="secondary"
             disabled={busy || !account.recent}
@@ -423,7 +439,7 @@
           </button>
         {/if}
       </div>
-      {#if !account.recent}
+      {#if !account.recent && !account.password.current}
         <p class="hint">설정하거나 삭제하려면 위에서 패스키로 다시 인증하세요.</p>
       {:else if account.password.enabled}
         <form
@@ -434,6 +450,18 @@
           }}
         >
           <input hidden autocomplete="username" value={who.login} readonly />
+          {#if account.password.current}
+            <label>
+              지금 비밀번호
+              <input
+                required
+                type="password"
+                maxlength="128"
+                autocomplete="current-password"
+                bind:value={before}
+              />
+            </label>
+          {/if}
           <label>
             {account.password.set ? '새 비밀번호' : '비밀번호'} (12자 이상)
             <input
@@ -631,6 +659,35 @@
           <h1>패스키 만들기</h1>
           <p>이 기기에 패스키를 저장하세요. 등록 후 새 패스키로 다시 로그인합니다.</p>
           <button disabled={busy} onclick={() => authenticate()}>패스키 등록</button>
+          {#if session.password}
+            <button class="text" aria-expanded={typed} onclick={() => (typed = !typed)}>
+              패스키를 쓸 수 없나요? 비밀번호로 등록
+            </button>
+            {#if typed}
+              <form
+                onsubmit={(e) => {
+                  e.preventDefault()
+                  enrollPassword()
+                }}
+              >
+                <label>
+                  비밀번호 (12자 이상)
+                  <input
+                    required
+                    type="password"
+                    minlength="12"
+                    maxlength="128"
+                    autocomplete="new-password"
+                    bind:value={secret}
+                  />
+                </label>
+                <button disabled={busy} class="secondary">비밀번호로 등록</button>
+              </form>
+              <p class="hint">
+                비밀번호는 패스키보다 약합니다. 나중에 계정 페이지에서 패스키를 추가할 수 있습니다.
+              </p>
+            {/if}
+          {/if}
         {:else if stage === 'consent'}
           <h1>계정 정보 공유</h1>
           <p><strong>{flow.login}</strong> 계정의 다음 정보를 앱에 제공해도 될까요?</p>

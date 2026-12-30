@@ -123,13 +123,15 @@ pub async fn login(
     Ok(passkeys::response(&raw))
 }
 
-/// 비밀번호로 들어온 세션을 모두 끊는다. 비밀번호를 바꾸거나 없앨 때 쓴다.
-async fn sign_out(db: &mut SqliteConnection, uid: &str) -> Result<()> {
+/// 비밀번호로 들어온 세션을 끊는다(`keep` 은 남긴다). 비밀번호를 바꾸거나 없앨 때 쓴다.
+async fn sign_out(db: &mut SqliteConnection, uid: &str, keep: &str) -> Result<()> {
     sqlx::query(
-        "UPDATE sessions SET revoked=? WHERE user_id=? AND method='password' AND revoked IS NULL",
+        "UPDATE sessions SET revoked=?
+         WHERE user_id=? AND method='password' AND revoked IS NULL AND hash<>?",
     )
     .bind(now())
     .bind(uid)
+    .bind(keep)
     .execute(db)
     .await?;
     Ok(())
@@ -138,6 +140,7 @@ async fn sign_out(db: &mut SqliteConnection, uid: &str) -> Result<()> {
 #[derive(Deserialize)]
 pub struct Choice {
     password: String,
+    current: Option<String>,
 }
 
 pub async fn set(
@@ -152,12 +155,40 @@ pub async fn set(
         let mut db = a.pool.acquire().await?;
         session(&mut db, &b).await?.context("login")?
     };
-    require!(passkeys::recent(&user), "reauthenticate");
     let uid: &str = user.get("id");
     require!(
         p.password.to_lowercase() != user.get::<&str, _>("login").to_lowercase(),
         "same as login"
     );
+    if !passkeys::recent(&user) {
+        // 패스키가 없는 계정만 비밀번호 세션에서 바꿀 수 있고, 지금 비밀번호를 대야 한다.
+        let mut db = a.pool.acquire().await?;
+        require!(passkeys::keyless(&mut db, uid).await?, "reauthenticate");
+        let row = sqlx::query("SELECT hash,failures,failed FROM passwords WHERE user_id=?")
+            .bind(uid)
+            .fetch_one(&mut *db)
+            .await?;
+        let wait =
+            lock(row.get("failures")) - (now() - row.get::<Option<i64>, _>("failed").unwrap_or(0));
+        if wait > 0 {
+            return Ok((
+                StatusCode::TOO_MANY_REQUESTS,
+                [("retry-after", wait.to_string())],
+            )
+                .into_response());
+        }
+        let (stored, current) = (row.get::<String, _>("hash"), p.current.unwrap_or_default());
+        require!(current.len() <= 512, "length");
+        if !work(&a, move || verify(Some(&stored), &current)).await? {
+            sqlx::query("UPDATE passwords SET failures=failures+1,failed=? WHERE user_id=?")
+                .bind(now())
+                .bind(uid)
+                .execute(&mut *db)
+                .await?;
+            audit(&mut db, uid, uid, "password-set", false, &b.rid).await?;
+            return Err(anyhow::anyhow!("credentials").into());
+        }
+    }
     let password = p.password;
     let hashed = work(&a, move || hash(&password)).await??;
     let mut tx = a.pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -171,10 +202,70 @@ pub async fn set(
     .bind(now())
     .execute(&mut *tx)
     .await?;
-    sign_out(&mut tx, uid).await?;
+    sign_out(&mut tx, uid, &b.sid).await?;
     audit(&mut tx, uid, uid, "password-set", true, &b.rid).await?;
     tx.commit().await?;
     Ok(Json(json!({"ok":true})).into_response())
+}
+
+/// 초대 토큰으로 패스키 대신 비밀번호를 정해 등록을 마친다. 패스키를 쓸 수 없는 사람을 위한
+/// 길이다. 관리자 계정과 "다른 패스키 폐기" 재등록에는 쓰지 못한다.
+pub async fn enroll(
+    State(a): State<App>,
+    Extension(b): Extension<Browser>,
+    Json(p): Json<Choice>,
+) -> Reply {
+    require!(a.c.password_login, "disabled");
+    require!((12..=128).contains(&p.password.chars().count()), "length");
+    let allowed = |r: &sqlx::sqlite::SqliteRow| {
+        !r.get::<bool, _>("self_service")
+            && !r.get::<bool, _>("admin")
+            && !r.get::<bool, _>("revoke_others")
+            && p.password.to_lowercase() != r.get::<&str, _>("login").to_lowercase()
+    };
+    {
+        let mut db = a.pool.acquire().await?;
+        require!(
+            allowed(&passkeys::enrollment(&mut db, &b).await?),
+            "enrollment"
+        );
+    }
+    let password = p.password.clone();
+    let hashed = work(&a, move || hash(&password)).await??;
+    let mut tx = a.pool.begin_with("BEGIN IMMEDIATE").await?;
+    let r = passkeys::enrollment(&mut tx, &b).await?;
+    require!(allowed(&r), "enrollment");
+    let uid: &str = r.get("user_id");
+    // 재등록 토큰에는 관리자 표시가 없으므로 계정 쪽을 본다.
+    let admin: Option<bool> = sqlx::query_scalar("SELECT admin FROM users WHERE id=?")
+        .bind(uid)
+        .fetch_optional(&mut *tx)
+        .await?;
+    require!(admin != Some(true), "administrator");
+    if !r.get::<bool, _>("existing_user") {
+        sqlx::query("INSERT INTO users(id,login,email,name,admin) VALUES(?,?,?,?,0)")
+            .bind(uid)
+            .bind(r.get::<&str, _>("login"))
+            .bind(r.get::<&str, _>("email"))
+            .bind(r.get::<&str, _>("name"))
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query(
+        "INSERT INTO passwords(user_id,hash,changed) VALUES(?,?,?)
+         ON CONFLICT(user_id) DO UPDATE
+         SET hash=excluded.hash,changed=excluded.changed,failures=0,failed=NULL",
+    )
+    .bind(uid)
+    .bind(hashed)
+    .bind(now())
+    .execute(&mut *tx)
+    .await?;
+    sign_out(&mut tx, uid, "").await?;
+    passkeys::revoke(&mut tx, &b).await?;
+    audit(&mut tx, uid, uid, "password-set", true, &b.rid).await?;
+    tx.commit().await?;
+    Ok(passkeys::response(""))
 }
 
 /// 기능을 꺼 둔 인스턴스에서도 남은 비밀번호를 지울 수는 있다.
@@ -187,7 +278,7 @@ pub async fn remove(State(a): State<App>, Extension(b): Extension<Browser>) -> R
         .bind(uid)
         .fetch_one(&mut *tx)
         .await?;
-    sign_out(&mut tx, uid).await?;
+    sign_out(&mut tx, uid, "").await?;
     audit(&mut tx, uid, uid, "password-remove", true, &b.rid).await?;
     tx.commit().await?;
     Ok(Json(json!({"ok":true})).into_response())
