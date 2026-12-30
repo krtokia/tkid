@@ -53,6 +53,9 @@ pub struct Palette {
     pub accent: String,
     pub error: String,
     pub focus: String,
+    /// 로고와 작은 장식에 쓰는 두 번째 강조색. 없으면 accent 를 쓴다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<String>,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -135,6 +138,7 @@ impl Palette {
             (&self.accent, 4.5),
             (&self.error, 4.5),
             (&self.focus, 3.),
+            (self.mark.as_ref().unwrap_or(&self.accent), 3.),
         ] {
             let v = luminance(color)? + 0.05;
             ensure!(
@@ -383,6 +387,8 @@ mod tests {
             "[layout]\ncss='display:none'",
             "[colors.light]\ntext='red'",
             "[colors.dark]\naccent='#182339'",
+            "[colors.dark]\nmark='#182339'",
+            "[colors.light]\nmark='red'",
             "[copy.ko]\ntitle='<script>'",
             "[copy.en]\nhelp='https://example.test'",
             "[copy.fr]\ntitle='bonjour'",

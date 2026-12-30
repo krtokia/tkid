@@ -8,6 +8,7 @@
   let selected = $state({})
   const motion = $derived(demo?.theme.motion ?? selected.motion ?? {})
   const layout = $derived(demo?.theme.layout ?? selected.layout ?? {})
+  const animated = $derived(!!motion.success && motion.success !== 'none')
   let verifying = $state(false)
   let registered = $state(false)
   let session = $state({}),
@@ -262,14 +263,14 @@
     <div class={['panel', { ready: stage !== 'loading' }]} inert={preview}>
       <header>
         <div class="brand">
-          <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-            <rect width="28" height="28" rx="8" fill="currentColor" />
+          <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
             <path
-              d="M8 14h12m-6-6v12m-5-2 5 4 5-4"
-              stroke="var(--button-text)"
-              stroke-width="2.4"
-              stroke-linecap="round"
-              stroke-linejoin="round"
+              d="M8 0h12l8 8v12a8 8 0 0 1-8 8H8a8 8 0 0 1-8-8V8a8 8 0 0 1 8-8z"
+              fill="var(--mark, currentColor)"
+            />
+            <path
+              d="M14 7a4.2 4.2 0 0 1 2.4 7.65L17.9 21h-7.8l1.5-6.35A4.2 4.2 0 0 1 14 7z"
+              fill="var(--surface)"
             />
           </svg>tkid
         </div>
@@ -277,37 +278,16 @@
       </header>
       {#if flow.app}
         <aside>
-          <div class="app-icon">
-            <svg
-              aria-hidden="true"
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-            >
-              <rect x="3" y="3" width="7" height="7" rx="2" /><rect
-                x="14"
-                y="3"
-                width="7"
-                height="7"
-                rx="2"
-              /><rect x="3" y="14" width="7" height="7" rx="2" /><rect
-                x="14"
-                y="14"
-                width="7"
-                height="7"
-                rx="2"
-              />
-            </svg>
-          </div>
+          <div class="app-icon" aria-hidden="true">{[...flow.app][0].toUpperCase()}</div>
           <div><strong>{flow.app}</strong><span>{flow.host}</span></div>
         </aside>
       {/if}
       <section class={{ consent: stage === 'consent' }} aria-live="polite">
         {#if stage === 'loading'}
-          <p>요청을 확인하고 있습니다.</p>
+          <div class="state">
+            <span class="spinner" aria-hidden="true"></span>
+            <p>요청을 확인하고 있습니다.</p>
+          </div>
         {:else if stage === 'login'}
           <h1>{copy.title ?? (english ? 'Sign in with a passkey' : '패스키로 로그인')}</h1>
           <p>
@@ -382,11 +362,31 @@
           </div>
         {:else if stage === 'account'}
           <h1>{session.login}의 패스키</h1>
-          {#if session.admin}<a href="/admin/theme">테마 편집</a>{/if}
+          <p class="lede">
+            이 계정에 등록된 패스키 {account.items.length}개
+            {#if session.admin}<a class="chip" href="/admin/theme">테마 편집</a>{/if}
+          </p>
           {#each account.items as item (item.id)}
-            <article>
+            <article class="key">
+              <div class="key-icon" aria-hidden="true">
+                <svg
+                  width="22"
+                  height="22"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.9"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <circle cx="8" cy="15" r="4.5" /><path d="m11.2 11.8 8.3-8.3M16 7l3 3M13.5 9.5l2 2" />
+                </svg>
+              </div>
               <label>이름<input bind:value={item.name} maxlength="48" /></label>
-              <p>만든 날 {date(item.created)} · 마지막 사용 {date(item.last_used)}</p>
+              <dl>
+                <div><dt>만든 날</dt><dd>{date(item.created)}</dd></div>
+                <div><dt>마지막 사용</dt><dd>{date(item.last_used)}</dd></div>
+              </dl>
               <div class="actions">
                 <button
                   class="secondary"
@@ -423,8 +423,11 @@
           {/if}
           <button class="text" disabled={busy} onclick={logout}>로그아웃</button>
         {:else if stage === 'done'}
-          {#if motion.success && motion.success !== 'none'}
-            <div class={['seal', { burst: motion.success === 'burst' }]} aria-hidden="true">
+          <div class="state">
+            <div
+              class={['seal', { still: !animated, burst: motion.success === 'burst' }]}
+              aria-hidden="true"
+            >
               <svg width="48" height="48" viewBox="0 0 48 48">
                 <path
                   d="M10 25l9 9 19-21"
@@ -436,10 +439,31 @@
                 />
               </svg>
             </div>
-          {/if}
-          <h1 class="complete">{registered ? '등록 완료' : '로그인 완료'}</h1>
+            <h1 class="complete">{registered ? '등록 완료' : '로그인 완료'}</h1>
+            <p>
+              {registered
+                ? '새 패스키를 저장했습니다.'
+                : id
+                  ? '앱으로 돌아가는 중입니다.'
+                  : '이 기기에서 로그인했습니다.'}
+            </p>
+          </div>
           {#if !id && !registered && path !== '/account'}<a href="/account">내 패스키 관리</a>{/if}
         {:else if reason === 'redirect_uri'}
+          <div class="badge" aria-hidden="true">
+            <svg
+              width="28"
+              height="28"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M12 8v5m0 3.5v.01M10.3 3.9 2.6 17.2A2 2 0 0 0 4.3 20h15.4a2 2 0 0 0 1.7-2.8L13.7 3.9a2 2 0 0 0-3.4 0z" />
+            </svg>
+          </div>
           <h1>앱으로 돌아갈 수 없습니다</h1>
           <p>
             등록되지 않은 앱이거나, 돌아갈 주소(redirect_uri)가 등록된 주소와 다릅니다. 안전을 위해
@@ -447,6 +471,20 @@
           </p>
           <p><small>invalid client_id or redirect_uri</small></p>
         {:else}
+          <div class="badge" aria-hidden="true">
+            <svg
+              width="28"
+              height="28"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M12 8v5m0 3.5v.01M10.3 3.9 2.6 17.2A2 2 0 0 0 4.3 20h15.4a2 2 0 0 0 1.7-2.8L13.7 3.9a2 2 0 0 0-3.4 0z" />
+            </svg>
+          </div>
           <h1>요청을 처리할 수 없습니다</h1>
           <p>요청이 잘못되었거나 만료되었습니다. 사용하던 앱에서 다시 시작하세요.</p>
         {/if}
