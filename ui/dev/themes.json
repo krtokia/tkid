@@ -1,0 +1,258 @@
+{
+  "default": {
+    "background": {
+      "align": "center",
+      "fit": "cover",
+      "image": null,
+      "kind": "solid",
+      "overlay": 0
+    },
+    "colors": {
+      "dark": {
+        "accent": "#a5bfff",
+        "background": "#0d1526",
+        "error": "#ff9696",
+        "focus": "#91b5ff",
+        "surface": "#182339",
+        "text": "#f0f4fe"
+      },
+      "light": {
+        "accent": "#2753cb",
+        "background": "#f1f5fc",
+        "error": "#ac2639",
+        "focus": "#3164d4",
+        "surface": "#ffffff",
+        "text": "#16243d"
+      }
+    },
+    "copy": {
+      "en": {
+        "help": null,
+        "title": null,
+        "welcome": null
+      },
+      "ko": {
+        "help": null,
+        "title": null,
+        "welcome": null
+      }
+    },
+    "layout": {
+      "mobile": "center",
+      "padding": 36,
+      "placement": "center",
+      "radius": 22,
+      "width": 448
+    },
+    "motion": {
+      "background": "none",
+      "entrance": "none",
+      "intensity": 65,
+      "interaction": "calm",
+      "speed": 100,
+      "stagger": false,
+      "success": "none",
+      "waiting": "none"
+    },
+    "name": "tkid",
+    "schema_version": 2,
+    "typography": {
+      "font": "system",
+      "leading": 1.5499999523162842,
+      "size": 16,
+      "weight": 400
+    }
+  },
+  "noir": {
+    "background": {
+      "align": "center",
+      "fit": "cover",
+      "image": null,
+      "kind": "solid",
+      "overlay": 0
+    },
+    "colors": {
+      "dark": {
+        "accent": "#cef570",
+        "background": "#0c0d0e",
+        "error": "#ffabaa",
+        "focus": "#d1f558",
+        "surface": "#171819",
+        "text": "#f7f8f7"
+      },
+      "light": {
+        "accent": "#e4f6a1",
+        "background": "#222323",
+        "error": "#ffabaa",
+        "focus": "#d1f558",
+        "surface": "#303132",
+        "text": "#ffffff"
+      }
+    },
+    "copy": {
+      "en": {
+        "help": null,
+        "title": "Sign in",
+        "welcome": "Continue with a passkey on this device."
+      },
+      "ko": {
+        "help": null,
+        "title": "계정에 로그인",
+        "welcome": "이 기기의 패스키로 계속하세요."
+      }
+    },
+    "layout": {
+      "mobile": "center",
+      "padding": 28,
+      "placement": "center",
+      "radius": 6,
+      "width": 404
+    },
+    "motion": {
+      "background": "waves",
+      "entrance": "blur",
+      "intensity": 48,
+      "interaction": "calm",
+      "speed": 75,
+      "stagger": true,
+      "success": "check",
+      "waiting": "ring"
+    },
+    "name": "Noir",
+    "schema_version": 2,
+    "typography": {
+      "font": "system",
+      "leading": 1.5,
+      "size": 15,
+      "weight": 500
+    }
+  },
+  "prism": {
+    "background": {
+      "align": "center",
+      "fit": "cover",
+      "image": null,
+      "kind": "gradient",
+      "overlay": 0
+    },
+    "colors": {
+      "dark": {
+        "accent": "#75f5e1",
+        "background": "#0b0732",
+        "error": "#ff9696",
+        "focus": "#be98ff",
+        "surface": "#1b1642",
+        "text": "#faf8ff"
+      },
+      "light": {
+        "accent": "#6533de",
+        "background": "#201554",
+        "error": "#ac2639",
+        "focus": "#7642d7",
+        "surface": "#faf9ff",
+        "text": "#241555"
+      }
+    },
+    "copy": {
+      "en": {
+        "help": null,
+        "title": "Welcome back",
+        "welcome": "Unlock your space with a passkey."
+      },
+      "ko": {
+        "help": null,
+        "title": "다시 만나 반가워요",
+        "welcome": "패스키로 나만의 공간을 열어 보세요."
+      }
+    },
+    "layout": {
+      "mobile": "center",
+      "padding": 32,
+      "placement": "center",
+      "radius": 32,
+      "width": 416
+    },
+    "motion": {
+      "background": "particles",
+      "entrance": "scale",
+      "intensity": 100,
+      "interaction": "lively",
+      "speed": 125,
+      "stagger": true,
+      "success": "burst",
+      "waiting": "ring"
+    },
+    "name": "Prism",
+    "schema_version": 2,
+    "typography": {
+      "font": "system",
+      "leading": 1.5499999523162842,
+      "size": 16,
+      "weight": 400
+    }
+  },
+  "valley": {
+    "background": {
+      "align": "center",
+      "fit": "cover",
+      "image": "ridge",
+      "kind": "image",
+      "overlay": 4
+    },
+    "colors": {
+      "dark": {
+        "accent": "#96dfbd",
+        "background": "#0c201d",
+        "error": "#ff9696",
+        "focus": "#8cd8b7",
+        "surface": "#132d27",
+        "text": "#fcf9ec"
+      },
+      "light": {
+        "accent": "#13604c",
+        "background": "#f6f3e9",
+        "error": "#ac2639",
+        "focus": "#2b7964",
+        "surface": "#fffdf7",
+        "text": "#17372f"
+      }
+    },
+    "copy": {
+      "en": {
+        "help": "Use your fingerprint, face or screen lock.",
+        "title": "Welcome back",
+        "welcome": "Sign in securely with your passkey."
+      },
+      "ko": {
+        "help": "기기에서 지문, 얼굴 또는 화면 잠금으로 확인하세요.",
+        "title": "반갑습니다",
+        "welcome": "패스키를 사용해 안전하게 로그인하세요."
+      }
+    },
+    "layout": {
+      "mobile": "top",
+      "padding": 36,
+      "placement": "split",
+      "radius": 16,
+      "width": 456
+    },
+    "motion": {
+      "background": "kenburns",
+      "entrance": "rise",
+      "intensity": 80,
+      "interaction": "lively",
+      "speed": 85,
+      "stagger": true,
+      "success": "check",
+      "waiting": "pulse"
+    },
+    "name": "골짜기의 아침",
+    "schema_version": 2,
+    "typography": {
+      "font": "system",
+      "leading": 1.649999976158142,
+      "size": 16,
+      "weight": 400
+    }
+  }
+}

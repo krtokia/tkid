@@ -343,6 +343,37 @@ pub fn import(dir: &Path) -> Result<Bundle> {
 mod tests {
     use super::*;
 
+    /// ui/dev/themes.json(개발용 화면 미리보기의 테마 목록)이 기본 테마·예제 테마와 같은지 본다.
+    /// 다르면 `TKID_UPDATE_DEV=1 cargo test dev_preview_themes` 로 다시 만든다.
+    #[test]
+    fn dev_preview_themes_are_current() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut out = serde_json::Map::new();
+        out.insert(
+            "default".into(),
+            serde_json::to_value(parse(DEFAULT).unwrap()).unwrap(),
+        );
+        let mut dirs: Vec<_> = fs::read_dir(root.join("examples/themes"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        dirs.sort();
+        for d in dirs {
+            let raw = fs::read_to_string(d.join("theme.toml")).unwrap();
+            let id = d.file_name().unwrap().to_string_lossy().into_owned();
+            out.insert(id, serde_json::to_value(parse(&raw).unwrap()).unwrap());
+        }
+        let text = serde_json::to_string_pretty(&out).unwrap() + "\n";
+        let file = root.join("ui/dev/themes.json");
+        if std::env::var_os("TKID_UPDATE_DEV").is_some() {
+            fs::write(&file, &text).unwrap();
+        }
+        assert!(
+            fs::read_to_string(&file).unwrap_or_default() == text,
+            "ui/dev/themes.json is stale: TKID_UPDATE_DEV=1 cargo test dev_preview_themes"
+        );
+    }
+
     #[test]
     fn theme_schema_rejects_unsafe_values() {
         assert!(parse(DEFAULT).is_ok());

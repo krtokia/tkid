@@ -60,12 +60,9 @@ impl Config {
                 _ => anyhow::bail!("unknown TKID setting"),
             }
         }
-        let u = Url::parse(&c.issuer)?;
         ensure!(
-            u.scheme() == "https"
-                && u.domain().is_some()
-                && u.origin().ascii_serialization() == c.issuer,
-            "issuer must be a canonical HTTPS origin"
+            issuer_ok(&c.issuer),
+            "issuer must be a canonical HTTPS origin or http://localhost[:port]"
         );
         Ok(c)
     }
@@ -125,6 +122,42 @@ pub async fn prune(pool: &SqlitePool) -> Result<()> {
     }
     tx.commit().await?;
     Ok(())
+}
+
+/// 운영은 HTTPS 도메인만 받는다. 로컬 개발용으로 정확히 `http://localhost[:포트]`만 예외로 둔다.
+/// 브라우저가 localhost 를 안전한 출처로 취급해 패스키와 Secure 쿠키가 동작하기 때문이다.
+fn issuer_ok(issuer: &str) -> bool {
+    let Ok(u) = Url::parse(issuer) else {
+        return false;
+    };
+    let local = u.scheme() == "http" && u.host_str() == Some("localhost");
+    (u.scheme() == "https" || local)
+        && u.domain().is_some()
+        && u.origin().ascii_serialization() == issuer
+}
+
+#[test]
+fn issuer_rules() {
+    for ok in [
+        "https://tkid.krtokia.dev",
+        "https://id.example.test:8443",
+        "http://localhost:3000",
+        "http://localhost",
+    ] {
+        assert!(issuer_ok(ok), "{ok}");
+    }
+    for bad in [
+        "http://tkid.krtokia.dev",
+        "http://127.0.0.1:3000",
+        "http://localhost.example.test:3000",
+        "https://127.0.0.1",
+        "https://tkid.krtokia.dev/",
+        "http://localhost:3000/",
+        "https://user@tkid.krtokia.dev",
+        "localhost:3000",
+    ] {
+        assert!(!issuer_ok(bad), "{bad}");
+    }
 }
 
 #[test]

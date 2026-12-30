@@ -17,7 +17,7 @@ const binary = resolve(process.argv[2] || 'target/debug/tkid')
 // standalone run, just as tests/http.rs does for the individual groups.
 if (!group) execFileSync(process.execPath, [process.argv[1], binary, 'pkce'], { stdio: 'inherit' })
 const dir = mkdtempSync(resolve('target/rp-'))
-const issuer = 'https://op.example.test'
+const issuer = process.env.TKID_TEST_ISSUER || 'https://op.example.test'
 const addr = createServer().listen(0, '127.0.0.1')
 await once(addr, 'listening')
 const listen = '127.0.0.1:' + addr.address().port

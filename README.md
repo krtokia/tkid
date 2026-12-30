@@ -4,6 +4,6 @@
 
 v0.1 2단계의 실행 방법과 로컬 시험 결과는 [구현 현황](docs/STATUS.md)에 정리했습니다. 배포 전 남은 작업과 이후 계획은 [설계서](docs/DESIGN.md)를 참고하세요.
 
-[배포](docs/DEPLOY.md) · [테마](docs/THEMES.md) · [적합성 시험 준비](docs/CONFORMANCE.md)
+[로컬에서 화면 고치기](docs/LOCAL-DEV.md) · [배포](docs/DEPLOY.md) · [테마](docs/THEMES.md) · [적합성 시험 준비](docs/CONFORMANCE.md)
 
 [MIT 라이선스](LICENSE)
