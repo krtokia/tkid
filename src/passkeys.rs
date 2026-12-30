@@ -50,7 +50,7 @@ fn take(a: &App, b: &Browser, id: &str) -> Result<Ceremony> {
     Ok(map.remove(id).unwrap().action)
 }
 
-fn response(raw: &str) -> Response {
+pub(crate) fn response(raw: &str) -> Response {
     let mut r = Json(json!({"ok":true})).into_response();
     set_cookie(&mut r, "tkid", raw);
     r
@@ -91,7 +91,8 @@ pub async fn redeem(
     .bind(row.get::<i64, _>("generation"))
     .bind(now())
     .bind(now())
-    .bind(row.get::<i64, _>("expires"))
+    // 토큰을 넣은 브라우저의 등록 세션은 한 시간 안에 끝내야 한다.
+    .bind(row.get::<i64, _>("expires").min(now() + 3600))
     .execute(&mut *tx)
     .await?;
     audit(
@@ -112,9 +113,37 @@ pub(crate) fn recent(user: &sqlx::sqlite::SqliteRow) -> bool {
         && (0..300).contains(&(now() - user.get::<i64, _>("auth_time")))
 }
 
-async fn enrollment(db: &mut SqliteConnection, b: &Browser) -> Result<sqlx::sqlite::SqliteRow> {
+/// 패스키가 하나도 없는 계정은 비밀번호가 유일한 수단이다. 그런 계정에서는 방금 한
+/// 비밀번호 로그인도 재인증으로 쳐서 첫 패스키를 추가할 수 있게 한다.
+pub(crate) async fn fresh(
+    db: &mut SqliteConnection,
+    user: &sqlx::sqlite::SqliteRow,
+) -> Result<bool> {
+    if recent(user) {
+        return Ok(true);
+    }
+    if user.get::<&str, _>("method") != "password"
+        || !(0..300).contains(&(now() - user.get::<i64, _>("auth_time")))
+    {
+        return Ok(false);
+    }
+    keyless(db, user.get("id")).await
+}
+
+pub(crate) async fn keyless(db: &mut SqliteConnection, uid: &str) -> Result<bool> {
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM passkeys WHERE user_id=?")
+        .bind(uid)
+        .fetch_one(db)
+        .await?;
+    Ok(n == 0)
+}
+
+pub(crate) async fn enrollment(
+    db: &mut SqliteConnection,
+    b: &Browser,
+) -> Result<sqlx::sqlite::SqliteRow> {
     if let Some(user) = session(db, b).await? {
-        ensure!(recent(&user), "reauthenticate");
+        ensure!(fresh(db, &user).await?, "reauthenticate");
         return Ok(sqlx::query("SELECT id user_id,login,name,0 admin,1 existing_user,0 revoke_others,1 self_service FROM users WHERE id=?")
             .bind(user.get::<&str,_>("id")).fetch_one(db).await?);
     }
@@ -123,10 +152,12 @@ async fn enrollment(db: &mut SqliteConnection, b: &Browser) -> Result<sqlx::sqli
          FROM sessions s
          JOIN enrollments e ON e.hash=s.enrollment
          JOIN instance_state i ON i.generation=e.generation
-         WHERE s.hash=? AND s.revoked IS NULL AND e.expires>? AND i.initialized!=e.admin
+         WHERE s.hash=? AND s.revoked IS NULL AND s.expires>? AND e.expires>? AND
+         i.initialized!=e.admin
          AND (NOT e.existing_user OR EXISTS (SELECT 1 FROM users WHERE id=e.user_id AND active))",
     )
     .bind(&b.sid)
+    .bind(now())
     .bind(now())
     .fetch_one(db)
     .await?)
@@ -251,7 +282,7 @@ pub async fn registered(
     })
 }
 
-async fn revoke(db: &mut SqliteConnection, b: &Browser) -> Result<()> {
+pub(crate) async fn revoke(db: &mut SqliteConnection, b: &Browser) -> Result<()> {
     sqlx::query("UPDATE sessions SET revoked=? WHERE hash=? AND revoked IS NULL")
         .bind(now())
         .bind(&b.sid)
@@ -309,6 +340,51 @@ pub async fn login(
     )
 }
 
+/// 지금 세션을 끊고 새 로그인 세션을 만든다. 진행 중인 앱 로그인이 있으면 이어 붙인다.
+pub(crate) async fn sign_in(
+    tx: &mut SqliteConnection,
+    b: &Browser,
+    uid: &str,
+    method: &str,
+    flow: Option<&str>,
+) -> Result<String> {
+    revoke(tx, b).await?;
+    let raw = random()?;
+    let sid = digest("session", &raw);
+    sqlx::query(
+        "INSERT INTO sessions(hash,user_id,method,generation,auth_time,touched,expires)
+         SELECT ?,id,?,generation,?,?,?
+         FROM users
+         WHERE id=? AND active
+         RETURNING hash",
+    )
+    .bind(&sid)
+    .bind(method)
+    .bind(now())
+    .bind(now())
+    .bind(now() + 43200)
+    .bind(uid)
+    .fetch_one(&mut *tx)
+    .await?;
+    if let Some(flow) = flow {
+        sqlx::query(
+            "UPDATE auth_requests
+             SET session=?,stage='authenticated'
+             WHERE id=? AND binding=? AND stage='login' AND (session IS NULL OR session=?) AND
+             expires>?
+             RETURNING id",
+        )
+        .bind(sid)
+        .bind(flow)
+        .bind(&b.binding)
+        .bind(&b.sid)
+        .bind(now())
+        .fetch_one(&mut *tx)
+        .await?;
+    }
+    Ok(raw)
+}
+
 pub async fn authenticated(
     State(a): State<App>,
     Extension(b): Extension<Browser>,
@@ -321,7 +397,7 @@ pub async fn authenticated(
     let assertion: PublicKeyCredential = serde_json::from_value(p.credential)?;
     let id = assertion.get_credential_id();
     let r = sqlx::query(
-        "SELECT p.data,p.user_id,u.login
+        "SELECT p.data,p.user_id,p.nickname,u.login
          FROM passkeys p
          JOIN users u ON u.id=p.user_id
          WHERE credential=? AND u.active",
@@ -370,40 +446,17 @@ pub async fn authenticated(
     .bind(n)
     .fetch_one(&mut *tx)
     .await?;
-    revoke(&mut tx, &b).await?;
-    let raw = random()?;
-    let sid = digest("session", &raw);
-    sqlx::query(
-        "INSERT INTO sessions(hash,user_id,method,generation,auth_time,touched,expires)
-         SELECT ?,id,'passkey',generation,?,?,?
-         FROM users
-         WHERE id=? AND active
-         RETURNING hash",
+    let raw = sign_in(&mut tx, &b, uid, "passkey", flow.as_deref()).await?;
+    audit_with(
+        &mut tx,
+        uid,
+        uid,
+        "login",
+        true,
+        &b.rid,
+        Some(r.get("nickname")),
     )
-    .bind(&sid)
-    .bind(now())
-    .bind(now())
-    .bind(now() + 43200)
-    .bind(uid)
-    .fetch_one(&mut *tx)
     .await?;
-    if let Some(flow) = flow {
-        sqlx::query(
-            "UPDATE auth_requests
-             SET session=?,stage='authenticated'
-             WHERE id=? AND binding=? AND stage='login' AND (session IS NULL OR session=?) AND
-             expires>?
-             RETURNING id",
-        )
-        .bind(sid)
-        .bind(flow)
-        .bind(&b.binding)
-        .bind(&b.sid)
-        .bind(now())
-        .fetch_one(&mut *tx)
-        .await?;
-    }
-    audit(&mut tx, uid, uid, "login", true, &b.rid).await?;
     tx.commit().await?;
     Ok(response(&raw))
 }
@@ -421,8 +474,83 @@ pub async fn list(db: &mut SqliteConnection, uid: &str) -> Result<Vec<Value>> {
 pub async fn account(State(a): State<App>, Extension(b): Extension<Browser>) -> Reply {
     let mut db = a.pool.acquire().await?;
     let user = session(&mut db, &b).await?.context("login")?;
-    let items = list(&mut db, user.get("id")).await?;
-    Ok(Json(json!({"recent":recent(&user),"items":items})).into_response())
+    let uid: &str = user.get("id");
+    let items = list(&mut db, uid).await?;
+    // 본인이 허용해 둔 앱. 꺼진 앱과 철회한 동의는 뺀다.
+    let apps: Vec<Value> = sqlx::query(
+        "SELECT c.id,c.name,n.scopes,n.granted
+         FROM consents n
+         JOIN clients c ON c.id=n.client_id
+         WHERE n.user_id=? AND n.revoked IS NULL AND c.active
+         ORDER BY n.granted DESC,c.id
+         LIMIT 100",
+    )
+    .bind(uid)
+    .fetch_all(&mut *db)
+    .await?
+    .iter()
+    .map(|r| {
+        json!({
+            "id":r.get::<&str,_>("id"),
+            "name":r.get::<&str,_>("name"),
+            "scopes":r.get::<&str,_>("scopes"),
+            "granted":r.get::<i64,_>("granted")
+        })
+    })
+    .collect();
+    // 본인이 한 일만, 정해진 종류만 보여 준다. 요청 ID 같은 내부 값은 내보내지 않는다.
+    let activity: Vec<Value> = sqlx::query(
+        "SELECT a.event,a.result,a.at,a.ip,a.agent,a.detail,c.name app
+         FROM audit_events a
+         LEFT JOIN clients c ON a.event IN ('consent','consent-revoke') AND c.id=a.target
+         WHERE a.actor=? AND a.event IN
+          ('login','logout','register','passkey-rename','passkey-delete','consent','consent-revoke',
+           'password-set','password-remove')
+         ORDER BY a.id DESC
+         LIMIT 12",
+    )
+    .bind(uid)
+    .fetch_all(&mut *db)
+    .await?
+    .iter()
+    .map(|r| {
+        json!({
+            "event":r.get::<&str,_>("event"),
+            "ok":r.get::<&str,_>("result")=="ok",
+            "at":r.get::<i64,_>("at"),
+            "app":r.get::<Option<&str>,_>("app"),
+            "ip":r.get::<Option<&str>,_>("ip"),
+            "agent":r.get::<Option<&str>,_>("agent"),
+            "detail":r.get::<Option<&str>,_>("detail")
+        })
+    })
+    .collect();
+    let changed: Option<i64> = sqlx::query("SELECT changed FROM passwords WHERE user_id=?")
+        .bind(uid)
+        .fetch_optional(&mut *db)
+        .await?
+        .map(|r| r.get("changed"));
+    Ok(Json(json!({
+        "recent":fresh(&mut db, &user).await?,
+        "items":items,
+        "user":{
+            "login":user.get::<&str,_>("login"),
+            "name":user.get::<&str,_>("name"),
+            "email":user.get::<&str,_>("email"),
+            "verified":user.get::<Option<i64>,_>("verified_at").is_some(),
+            "admin":user.get::<bool,_>("admin")
+        },
+        "apps":apps,
+        "password":{
+            "enabled":a.c.password_login,
+            "set":changed.is_some(),
+            "changed":changed,
+            // 패스키가 없는 계정은 지금 비밀번호를 대고 바꾼다.
+            "current":!recent(&user) && items.is_empty()
+        },
+        "activity":activity
+    }))
+    .into_response())
 }
 
 #[derive(Deserialize)]
@@ -452,7 +580,8 @@ async fn change(a: &App, b: &Browser, id: &str, name: Option<&str>) -> Reply {
     let user = session(&mut tx, b).await?.context("login")?;
     let uid: &str = user.get("id");
     let credential = B64.decode(id)?;
-    let event = if let Some(name) = name {
+    // 기록에는 사람이 알아볼 이름을 남긴다: 바꾼 뒤 이름, 지운 키의 이름.
+    let (event, label) = if let Some(name) = name {
         if !(1..=48).contains(&name.chars().count()) || name.chars().any(char::is_control) {
             return Err(anyhow::anyhow!("name").into());
         }
@@ -464,16 +593,16 @@ async fn change(a: &App, b: &Browser, id: &str, name: Option<&str>) -> Reply {
         .bind(uid)
         .fetch_one(&mut *tx)
         .await?;
-        "passkey-rename"
+        ("passkey-rename", name.to_owned())
     } else {
         if !recent(&user) {
             return Err(anyhow::anyhow!("reauthenticate").into());
         }
-        sqlx::query("DELETE FROM passkeys WHERE credential=? AND user_id=? AND (SELECT count(*) FROM passkeys WHERE user_id=?)>1 RETURNING user_id")
+        let gone = sqlx::query("DELETE FROM passkeys WHERE credential=? AND user_id=? AND (SELECT count(*) FROM passkeys WHERE user_id=?)>1 RETURNING nickname")
             .bind(credential).bind(uid).bind(uid).fetch_one(&mut *tx).await?;
-        "passkey-delete"
+        ("passkey-delete", gone.get("nickname"))
     };
-    audit(&mut tx, uid, id, event, true, &b.rid).await?;
+    audit_with(&mut tx, uid, id, event, true, &b.rid, Some(&label)).await?;
     tx.commit().await?;
     Ok(Json(json!({"ok":true})).into_response())
 }

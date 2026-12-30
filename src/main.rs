@@ -4,6 +4,7 @@ mod config;
 mod keys;
 mod oidc;
 mod passkeys;
+mod password;
 mod theme;
 mod web;
 use anyhow::{Context, Result, ensure};
@@ -20,6 +21,11 @@ fn now() -> i64 {
         .as_secs() as i64
 }
 
+tokio::task_local! {
+    /// 지금 처리 중인 웹 요청의 접속 주소와 브라우저 요약. CLI 에서는 비어 있다.
+    static ORIGIN: (String, Option<String>);
+}
+
 async fn audit(
     db: &mut SqliteConnection,
     actor: &str,
@@ -28,8 +34,25 @@ async fn audit(
     ok: bool,
     rid: &str,
 ) -> Result<()> {
+    audit_with(db, actor, target, event, ok, rid, None).await
+}
+
+/// detail 은 사람이 읽을 덧붙임이다(예: 로그인에 쓴 패스키 이름). 비밀은 넣지 않는다.
+async fn audit_with(
+    db: &mut SqliteConnection,
+    actor: &str,
+    target: &str,
+    event: &str,
+    ok: bool,
+    rid: &str,
+    detail: Option<&str>,
+) -> Result<()> {
+    let (ip, agent) = ORIGIN
+        .try_with(|o| (Some(o.0.clone()), o.1.clone()))
+        .unwrap_or_default();
     sqlx::query(
-        "INSERT INTO audit_events(actor,target,event,result,at,request_id) VALUES(?,?,?,?,?,?)",
+        "INSERT INTO audit_events(actor,target,event,result,at,request_id,ip,agent,detail)
+         VALUES(?,?,?,?,?,?,?,?,?)",
     )
     .bind(actor)
     .bind(target)
@@ -37,6 +60,9 @@ async fn audit(
     .bind(if ok { "ok" } else { "failed" })
     .bind(now())
     .bind(rid)
+    .bind(ip)
+    .bind(agent)
+    .bind(detail)
     .execute(db)
     .await?;
     Ok(())

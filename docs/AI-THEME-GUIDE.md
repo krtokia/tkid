@@ -46,6 +46,7 @@ text = "#16243d"            # 본문 글자
 accent = "#2753cb"          # 강조(주 버튼 배경·링크)
 error = "#ac2639"           # 오류 글자
 focus = "#3164d4"           # 키보드 포커스 테두리
+# mark = "#b3202a"          # (선택) 포인트: 로고와 작은 장식. 생략하면 accent 를 쓴다
 
 [colors.dark]               # 어두운 모드(기기 설정을 따름). 항목은 light 와 같다
 background = "#0d1526"
@@ -100,6 +101,7 @@ success = "none"            # none | check | burst
 | `accent` 대 `surface` | 4.5 |
 | `error` 대 `surface` | 4.5 |
 | `focus` 대 `surface` | 3 |
+| `mark` 대 `surface` (적었을 때만) | 3 |
 
 - 주 버튼 글자색(흰색/검정)은 `accent` 를 보고 서버가 자동으로 고른다.
 - `background`(페이지 배경)는 대비 검사 대상이 아니지만 카드와 구분되게 고르는 게 좋다.

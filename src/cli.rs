@@ -194,7 +194,8 @@ async fn enroll(db: &mut SqliteConnection, p: Person, admin: bool) -> Result<Str
     .bind(email)
     .bind(p.name.as_ref().unwrap_or(&p.login))
     .bind(admin)
-    .bind(now() + 600)
+    // 첫 관리자 토큰은 10분, 새 사용자 초대는 7일. 초대는 사람에게 전달하고 기다려야 한다.
+    .bind(now() + if admin { 600 } else { 604800 })
     .execute(db)
     .await?;
     Ok(token)

@@ -334,6 +334,41 @@ pub async fn consent(
     Ok(Json(json!({"ok":true})).into_response())
 }
 
+/// 본인이 앱에 준 동의를 거둔다. 그 앱에 내준 토큰과 미교환 코드도 함께 없앤다.
+/// 다음에 그 앱으로 로그인하면 동의 화면이 다시 나온다.
+pub async fn revoke_consent(
+    State(a): State<App>,
+    Extension(b): Extension<Browser>,
+    Path(client): Path<String>,
+) -> Reply {
+    let mut tx = a.pool.begin_with("BEGIN IMMEDIATE").await?;
+    let user = session(&mut tx, &b).await?.context("login")?;
+    let uid: &str = user.get("id");
+    sqlx::query(
+        "UPDATE consents SET revoked=?
+         WHERE user_id=? AND client_id=? AND revoked IS NULL
+         RETURNING user_id",
+    )
+    .bind(now())
+    .bind(uid)
+    .bind(&client)
+    .fetch_one(&mut *tx)
+    .await?;
+    for sql in [
+        "DELETE FROM access_tokens WHERE user_id=? AND client_id=?",
+        "DELETE FROM authorization_codes WHERE user_id=? AND client_id=?",
+    ] {
+        sqlx::query(sql)
+            .bind(uid)
+            .bind(&client)
+            .execute(&mut *tx)
+            .await?;
+    }
+    audit(&mut tx, uid, &client, "consent-revoke", true, &b.rid).await?;
+    tx.commit().await?;
+    Ok(Json(json!({"ok":true})).into_response())
+}
+
 pub async fn complete(
     State(a): State<App>,
     Extension(b): Extension<Browser>,

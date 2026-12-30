@@ -21,6 +21,8 @@ pub struct Config {
     pub data_dir: PathBuf,
     pub root_key_file: PathBuf,
     pub trusted_proxies: Vec<IpAddr>,
+    /// 비밀번호 로그인(선택). 패스키보다 약하므로 기본은 꺼짐이다.
+    pub password_login: bool,
 }
 
 impl Default for Config {
@@ -31,6 +33,7 @@ impl Default for Config {
             data_dir: "/var/lib/tkid".into(),
             root_key_file: "/etc/tkid/root.key".into(),
             trusted_proxies: vec![],
+            password_login: false,
         }
     }
 }
@@ -55,6 +58,13 @@ impl Config {
                         v.split(',')
                             .map(|x| x.trim().parse())
                             .collect::<Result<_, _>>()?
+                    }
+                }
+                "TKID_PASSWORD_LOGIN" => {
+                    c.password_login = match v.as_str() {
+                        "1" | "true" => true,
+                        "" | "0" | "false" => false,
+                        _ => anyhow::bail!("TKID_PASSWORD_LOGIN must be true or false"),
                     }
                 }
                 _ => anyhow::bail!("unknown TKID setting"),

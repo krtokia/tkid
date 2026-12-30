@@ -232,6 +232,10 @@ main,
     stroke-dasharray: 48;
     animation: draw 0.38s 0.08s both;
   }
+  .seal.still,
+  .seal.still path {
+    animation: none;
+  }
   .burst::after,
   .burst::before {
     content: '';

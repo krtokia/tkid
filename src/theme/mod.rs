@@ -224,13 +224,14 @@ pub async fn asset(
 
 fn palette(p: &schema::Palette) -> Result<String> {
     Ok(format!(
-        "--background:{};--surface:{};--text:{};--accent:{};--error:{};--focus:{};--button-text:{};",
+        "--background:{};--surface:{};--text:{};--accent:{};--error:{};--focus:{};--mark:{};--button-text:{};",
         p.background,
         p.surface,
         p.text,
         p.accent,
         p.error,
         p.focus,
+        p.mark.as_ref().unwrap_or(&p.accent),
         p.foreground()?
     ))
 }

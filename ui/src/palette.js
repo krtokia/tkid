@@ -6,7 +6,8 @@ export const colors = {
   error: '오류',
   focus: '포커스',
 }
-export const limits = { text: 4.5, accent: 4.5, error: 4.5, focus: 3 }
+// mark(포인트)는 선택 항목이다. 비어 있으면 강조색을 쓴다.
+export const limits = { text: 4.5, accent: 4.5, error: 4.5, focus: 3, mark: 3 }
 
 function luminance(hex) {
   const [r, g, b] = hex
@@ -21,7 +22,7 @@ function luminance(hex) {
 
 export function ratio(p, key) {
   const x = luminance(p.surface) + 0.05,
-    y = luminance(p[key]) + 0.05
+    y = luminance(p[key] ?? p.accent) + 0.05
   return Math.max(x, y) / Math.min(x, y)
 }
 
@@ -34,6 +35,7 @@ export function previewStyle(rule, theme, mode, scale, height) {
     b = theme.background
   const props = {
     ...p,
+    mark: p.mark ?? p.accent,
     'button-text': luminance(p.accent) > 0.179 ? '#000' : '#fff',
     line: 'color-mix(in srgb,var(--text) 15%,var(--surface))',
     muted: 'var(--text)',

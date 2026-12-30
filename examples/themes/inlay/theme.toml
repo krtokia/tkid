@@ -1,0 +1,46 @@
+schema_version = 2
+name = "금 상감"
+
+[background]
+kind = "image"
+image = "panel"
+align = "center"
+fit = "cover"
+overlay = 0
+
+[colors.light]
+background = "#0a0909"
+surface = "#fbfbf9"
+text = "#1a1612"
+accent = "#735410"
+error = "#a3222b"
+focus = "#8a6a1c"
+mark = "#b3202a"
+
+[colors.dark]
+background = "#0a0909"
+surface = "#131211"
+text = "#f2ecdf"
+accent = "#d4b062"
+error = "#ff8a80"
+focus = "#e6c77a"
+mark = "#d13a41"
+
+[layout]
+placement = "center"
+width = 448
+radius = 8
+mobile = "center"
+
+[copy.ko]
+[copy.en]
+
+[motion]
+background = "none"
+speed = 100
+intensity = 50
+entrance = "fade"
+stagger = true
+interaction = "calm"
+waiting = "pulse"
+success = "check"

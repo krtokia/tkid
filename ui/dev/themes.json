@@ -63,6 +63,72 @@
       "weight": 400
     }
   },
+  "inlay": {
+    "background": {
+      "align": "center",
+      "fit": "cover",
+      "image": "panel",
+      "kind": "image",
+      "overlay": 0
+    },
+    "colors": {
+      "dark": {
+        "accent": "#d4b062",
+        "background": "#0a0909",
+        "error": "#ff8a80",
+        "focus": "#e6c77a",
+        "mark": "#d13a41",
+        "surface": "#131211",
+        "text": "#f2ecdf"
+      },
+      "light": {
+        "accent": "#735410",
+        "background": "#0a0909",
+        "error": "#a3222b",
+        "focus": "#8a6a1c",
+        "mark": "#b3202a",
+        "surface": "#fbfbf9",
+        "text": "#1a1612"
+      }
+    },
+    "copy": {
+      "en": {
+        "help": null,
+        "title": null,
+        "welcome": null
+      },
+      "ko": {
+        "help": null,
+        "title": null,
+        "welcome": null
+      }
+    },
+    "layout": {
+      "mobile": "center",
+      "padding": 36,
+      "placement": "center",
+      "radius": 8,
+      "width": 448
+    },
+    "motion": {
+      "background": "none",
+      "entrance": "fade",
+      "intensity": 50,
+      "interaction": "calm",
+      "speed": 100,
+      "stagger": true,
+      "success": "check",
+      "waiting": "pulse"
+    },
+    "name": "금 상감",
+    "schema_version": 2,
+    "typography": {
+      "font": "system",
+      "leading": 1.5499999523162842,
+      "size": 16,
+      "weight": 400
+    }
+  },
   "noir": {
     "background": {
       "align": "center",

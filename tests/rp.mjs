@@ -49,9 +49,12 @@ async function stop() {
     await once(server, 'exit')
   }
 }
-async function start(proxies = '') {
+async function start(proxies = '', extra = {}) {
   await stop()
-  server = spawn(binary, ['serve'], { cwd: dir, env: { ...env, TKID_TRUSTED_PROXIES: proxies } })
+  server = spawn(binary, ['serve'], {
+    cwd: dir,
+    env: { ...env, TKID_TRUSTED_PROXIES: proxies, ...extra },
+  })
   server.stdout.on('data', (d) => (logs += d))
   server.stderr.on('data', (d) => (logs += d))
   for (let i = 0; i < 100; i++) {
@@ -460,6 +463,158 @@ try {
     assert.equal((await info(access)).status, 401)
     cookies = old
     assert.equal((await session()).login, null)
+  }
+  if (group === 'account_view') {
+    await authenticate()
+    const code = callback(await consent(await flow(await authorize(), 'consent'), true))
+    const access = (await exchange(code)).data.access_token
+    assert.equal((await info(access)).status, 200)
+    const view = (await api('passkeys')).data
+    assert.equal(view.user.login, 'admin')
+    assert.equal(view.user.admin, true)
+    assert.equal(view.user.verified, true)
+    assert.match(view.user.email, /@/)
+    assert.deepEqual(
+      view.apps.map((a) => [a.id, a.name]),
+      [['rp', '시험 앱']],
+    )
+    assert.ok(view.activity.some((e) => e.event === 'consent' && e.ok && e.app === '시험 앱'))
+    assert.ok(view.activity.some((e) => e.event === 'login' && e.ok))
+    for (const e of view.activity)
+      assert.equal(Object.keys(e).sort().join(), 'agent,app,at,detail,event,ip,ok')
+    const signed = view.activity.find((e) => e.event === 'login')
+    assert.equal(signed.ip, '127.0.0.1')
+    assert.equal(signed.detail, view.items[0].name)
+    assert.equal(signed.agent, null) // 시험 클라이언트는 브라우저가 아니다
+    await api('consents/rp', {}, 403, { 'x-csrf-token': 'wrong' }, 'DELETE')
+    await api('consents/unknown', {}, 400, {}, 'DELETE')
+    assert.equal((await info(access)).status, 200)
+    await api('consents/rp', {}, 200, {}, 'DELETE')
+    await api('consents/rp', {}, 400, {}, 'DELETE')
+    assert.equal((await info(access)).status, 401)
+    const after = (await api('passkeys')).data
+    assert.equal(after.apps.length, 0)
+    assert.equal(after.activity[0].event, 'consent-revoke')
+    await flow(await authorize(), 'consent')
+  }
+  if (group === 'password') {
+    const good = 'correct horse battery staple',
+      byPassword = { login: 'admin', password: good }
+    // 기본은 꺼짐: 설정도 로그인도 막힌다.
+    await authenticate()
+    assert.equal((await session()).password, false)
+    assert.deepEqual((await api('passkeys')).data.password, {
+      enabled: false,
+      set: false,
+      changed: null,
+      current: false,
+    })
+    await api('password', { password: good }, 400, {}, 'PUT')
+    await api('login/password', byPassword, 400)
+    await start('', { TKID_PASSWORD_LOGIN: 'true' })
+    await authenticate()
+    assert.equal((await session()).password, true)
+    await api('password', { password: 'too short' }, 400, {}, 'PUT')
+    await api('password', {}, 400, {}, 'DELETE')
+    await api('password', { password: good }, 200, {}, 'PUT')
+    const stored = db.prepare('SELECT hash FROM passwords').get().hash
+    assert.match(stored, /^\$argon2id\$v=19\$m=65536,t=3,p=4\$/)
+    assert.ok(!stored.includes(good))
+    const mine = cookies
+    // 다른 브라우저에서 비밀번호로 로그인한다.
+    cookies = {}
+    await session()
+    await api('login/password', { login: 'admin', password: good + '!' }, 400)
+    await api('login/password', byPassword, 429)
+    await sleep(2100)
+    await api('login/password', { login: 'nobody', password: good }, 400)
+    await sleep(2100)
+    await api('login/password', byPassword)
+    assert.equal((await session()).login, 'admin')
+    const view = (await api('passkeys')).data
+    assert.equal(view.recent, false)
+    assert.equal(view.password.set, true)
+    assert.deepEqual(
+      view.activity.slice(0, 2).map((e) => [e.event, e.ok, e.detail]),
+      [
+        ['login', true, '비밀번호'],
+        ['login', false, '비밀번호'],
+      ],
+    )
+    // 약한 세션: 앱 로그인은 되지만 키·비밀번호·관리 화면은 안 된다.
+    await api(reg + 'options', {}, 400)
+    await api('password', { password: good + ' 2' }, 400, {}, 'PUT')
+    await api('password', {}, 400, {}, 'DELETE')
+    assert.equal((await http('/admin/theme')).status, 403)
+    const code = callback(await consent(await flow(await authorize(), 'consent'), true))
+    assert.equal((await exchange(code)).status, 200)
+    // 계정 잠금: 연속 5번 틀린 뒤에는 맞는 비밀번호도 기다려야 한다.
+    const weak = cookies
+    cookies = {}
+    await session()
+    db.prepare('UPDATE passwords SET failures=5,failed=unixepoch()').run()
+    const locked = await api('login/password', byPassword, 429)
+    assert.ok(Number(locked.headers.get('retry-after')) > 50)
+    db.prepare('UPDATE passwords SET failures=0,failed=NULL').run()
+    // 패스키로 다시 인증해 비밀번호를 바꾸면 비밀번호 세션이 끊긴다.
+    cookies = mine
+    await session()
+    await sleep(1100)
+    await authenticate()
+    await api('password', { password: good + ' 2' }, 200, {}, 'PUT')
+    cookies = weak
+    assert.equal((await session()).login, null)
+    cookies = mine
+    await session()
+    await api('password', {}, 200, {}, 'DELETE')
+    assert.equal(db.prepare('SELECT count(*) n FROM passwords').get().n, 0)
+    const events = (await api('passkeys')).data.activity.map((e) => e.event)
+    assert.deepEqual(events.slice(0, 2), ['password-remove', 'password-set'])
+    cookies = {}
+    await session()
+    await api('login/password', { login: 'admin', password: good + ' 2' }, 400)
+    // 초대받은 사람이 패스키 없이 비밀번호만으로 등록한다.
+    await sleep(1100)
+    const invited = cli(['user', 'invite', 'guest', 'guest@example.test'])
+    // 초대는 7일, 관리자 재등록은 10분. 토큰을 넣은 뒤의 등록 세션은 한 시간이다.
+    const left = (sql) => db.prepare(sql).get().n - Math.floor(Date.now() / 1000)
+    const week = left("SELECT expires n FROM enrollments WHERE login='guest'")
+    assert.ok(week > 604700 && week <= 604800)
+    await api(redeem, { token: invited })
+    await session()
+    const hour = left("SELECT expires n FROM sessions WHERE method='enroll' AND revoked IS NULL")
+    assert.ok(hour > 3500 && hour <= 3600)
+    await api('enrollments/password', { password: 'too short' }, 400)
+    await api('enrollments/password', { password: good })
+    assert.equal((await session()).login, null)
+    await api('enrollments/password', { password: good }, 400)
+    await api('login/password', { login: 'guest', password: good })
+    await session()
+    let guest = (await api('passkeys')).data
+    assert.equal(guest.items.length, 0)
+    assert.equal(guest.recent, true)
+    assert.equal(guest.password.current, true)
+    // 패스키가 없으니 지금 비밀번호를 대고 바꾼다. 지금 세션은 남는다. 지울 수는 없다.
+    await api('password', { password: good + ' 3' }, 400, {}, 'PUT')
+    await api('password', { password: good + ' 3', current: good + '!' }, 400, {}, 'PUT')
+    await api('password', { password: good + ' 3', current: good }, 200, {}, 'PUT')
+    assert.equal((await session()).login, 'guest')
+    await api('password', {}, 400, {}, 'DELETE')
+    // 방금 로그인한 비밀번호 세션에서 첫 패스키를 추가한다. 그 뒤로는 다시 약한 세션이다.
+    const first = new Authenticator(issuer)
+    await api(reg + 'finish', first.respond((await api(reg + 'options', {})).data))
+    guest = (await api('passkeys')).data
+    assert.equal(guest.items.length, 1)
+    assert.equal(guest.recent, false)
+    assert.equal(guest.password.current, false)
+    await api(reg + 'options', {}, 400)
+    await api('password', { password: good, current: good + ' 3' }, 400, {}, 'PUT')
+    // 관리자 재등록 토큰으로는 비밀번호를 정할 수 없다.
+    await api(redeem, { token: cli(['user', 'enroll', 'admin']) })
+    await session()
+    const short = left("SELECT max(expires) n FROM enrollments WHERE login='admin'")
+    assert.ok(short > 500 && short <= 600)
+    await api('enrollments/password', { password: good }, 400)
   }
   if (group === 'account_keys') {
     const second = new Authenticator(issuer)

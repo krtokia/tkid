@@ -13,7 +13,7 @@
 
 색·글꼴·배치·배경 그림처럼 테마로 바꿀 수 있는 것은 코드를 고치지 말고 관리자 테마 편집기(`/admin/theme`)나 테마 파일을 쓴다. 테마 형식은 [테마](THEMES.md)와 [AI용 테마 안내서](AI-THEME-GUIDE.md)에 있다.
 
-테마 값은 CSS 변수로 들어온다(색은 `--background`·`--surface`·`--text`·`--accent`·`--button-text`·`--error`·`--focus`, 배치는 `--width`·`--padding`·`--radius`, 글자는 `--font`·`--size`·`--weight`·`--leading`). 새 스타일도 색은 이 변수를 쓰면 모든 테마와 밝게/어둡게에서 함께 바뀐다.
+테마 값은 CSS 변수로 들어온다(색은 `--background`·`--surface`·`--text`·`--accent`·`--button-text`·`--error`·`--focus`·`--mark`, 배치는 `--width`·`--padding`·`--radius`, 글자는 `--font`·`--size`·`--weight`·`--leading`). 새 스타일도 색은 이 변수를 쓰면 모든 테마와 밝게/어둡게에서 함께 바뀐다.
 
 ## 1. 화면 미리보기 (Node.js만 필요)
 
@@ -40,7 +40,7 @@ npm --prefix ui run dev
 
 실제 서버를 `http://localhost:3000`으로 띄워 패스키 등록·로그인·계정 화면을 진짜로 써 본다. 운영 서버는 HTTPS 도메인만 받지만, 개발용으로 정확히 `http://localhost[:포트]`만 예외로 허용한다. 브라우저가 localhost를 안전한 출처로 취급해 패스키가 동작하기 때문이다.
 
-준비물: Rust(rustup, 저장소의 `rust-toolchain.toml`대로 1.101.0이 설치된다), Node.js 24, OpenSSL 개발 헤더와 pkg-config. macOS는 `brew install openssl@3 pkg-config`.
+준비물: Rust(rustup, 저장소의 `rust-toolchain.toml`대로 1.101.0이 설치된다), Node.js 24, OpenSSL 개발 헤더와 pkg-config. macOS는 `brew install openssl@3 pkg-config`. [mise](https://mise.jdx.dev)를 쓰면 저장소의 `mise.toml`대로 `mise install` 한 번에 Node.js와 Rust가 맞춰진다. 셸에 mise를 연결하지 않았다면 명령 앞에 `mise exec --`를 붙인다.
 
 ```sh
 # 화면을 고쳤으면 먼저 화면을 다시 만든다(바이너리에 박히는 파일)

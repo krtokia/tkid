@@ -26,6 +26,7 @@ pub struct Server {
     pub pending: Mutex<HashMap<String, crate::passkeys::Pending>>,
     failures: Mutex<HashMap<IpAddr, (Instant, u32)>>,
     slots: Semaphore,
+    pub hashing: Semaphore,
 }
 
 #[derive(Clone)]
@@ -133,6 +134,39 @@ fn backoff(attempts: u32) -> u64 {
     (1u64 << attempts.saturating_sub(1).min(9)).min(300)
 }
 
+/// User-Agent 를 "Chrome · macOS" 처럼 줄인다. 원문은 남기지 않는다.
+fn agent(ua: &str) -> Option<String> {
+    let pick = |table: &[(&str, &'static str)]| {
+        table
+            .iter()
+            .find(|(mark, _)| ua.contains(mark))
+            .map(|(_, name)| *name)
+    };
+    // 뒤쪽 이름을 품은 문자열이 많아서 순서가 중요하다(Edge·Opera 는 Chrome 을, Chrome 은 Safari 를 품는다).
+    let browser = pick(&[
+        ("Edg", "Edge"),
+        ("OPR/", "Opera"),
+        ("Firefox/", "Firefox"),
+        ("FxiOS/", "Firefox"),
+        ("Chrome/", "Chrome"),
+        ("CriOS/", "Chrome"),
+        ("Safari/", "Safari"),
+    ]);
+    let os = pick(&[
+        ("iPhone", "iOS"),
+        ("iPad", "iPadOS"),
+        ("Android", "Android"),
+        ("Mac OS X", "macOS"),
+        ("Windows", "Windows"),
+        ("CrOS", "ChromeOS"),
+        ("Linux", "Linux"),
+    ]);
+    match (browser, os) {
+        (Some(b), Some(o)) => Some(format!("{b} · {o}")),
+        (one, other) => one.or(other).map(str::to_owned),
+    }
+}
+
 fn client_ip(trusted: &[IpAddr], peer: IpAddr, h: &HeaderMap) -> Option<IpAddr> {
     if trusted.is_empty() {
         Some(peer)
@@ -173,6 +207,7 @@ async fn guard(a: App, peer: IpAddr, mut req: Request, next: Next, rid: &str) ->
         && matches!(
             path.as_str(),
             "/api/v1/login/passkey/finish"
+                | "/api/v1/login/password"
                 | "/api/v1/passkeys/register/finish"
                 | "/api/v1/enrollments/redeem"
         );
@@ -209,7 +244,8 @@ async fn guard(a: App, peer: IpAddr, mut req: Request, next: Next, rid: &str) ->
         let mut db = a.pool.acquire().await?;
         let Some(user) = session(&mut db, &browser_session)
             .await?
-            .filter(|u| u.get("admin"))
+            // 비밀번호로 들어온 세션에는 관리 화면을 열어 주지 않는다.
+            .filter(|u| u.get("admin") && u.get::<&str, _>("method") == "passkey")
         else {
             return Ok(StatusCode::FORBIDDEN.into_response());
         };
@@ -218,12 +254,21 @@ async fn guard(a: App, peer: IpAddr, mut req: Request, next: Next, rid: &str) ->
         }
     }
     req.extensions_mut().insert(browser_session);
-    let mut res = next.run(req).await;
+    let origin = (
+        ip.to_string(),
+        one(req.headers(), "user-agent").and_then(agent),
+    );
+    let mut res = ORIGIN.scope(origin.clone(), next.run(req)).await;
     if let Some(actor) = editor_actor
         && !res.status().is_success()
     {
         let mut db = a.pool.acquire().await?;
-        audit(&mut db, &actor, "", "theme-change", false, rid).await?;
+        ORIGIN
+            .scope(
+                origin,
+                audit(&mut db, &actor, "", "theme-change", false, rid),
+            )
+            .await?;
     }
     if check {
         let success = res.status().is_success();
@@ -288,7 +333,7 @@ async fn info(State(a): State<App>, axum::Extension(b): axum::Extension<Browser>
     let mut db = a.pool.acquire().await?;
     let user = session(&mut db, &b).await?;
     Ok(Json(
-        json!({"issuer":a.c.issuer,"csrf":b.csrf,"admin":user.as_ref().is_some_and(|u|u.get::<bool,_>("admin")),"login":user.map(|u|u.get::<String,_>("login"))}),
+        json!({"issuer":a.c.issuer,"csrf":b.csrf,"password":a.c.password_login,"admin":user.as_ref().is_some_and(|u|u.get::<bool,_>("admin")),"login":user.map(|u|u.get::<String,_>("login"))}),
     )
     .into_response())
 }
@@ -368,6 +413,7 @@ pub async fn serve(c: Config, pool: SqlitePool, root: [u8; 32]) -> Result<()> {
         pending: Mutex::default(),
         failures: Mutex::default(),
         slots: Semaphore::new(16),
+        hashing: Semaphore::new(2),
     });
     let app = Router::new()
         .route("/", get(|| async { page() }))
@@ -416,6 +462,10 @@ pub async fn serve(c: Config, pool: SqlitePool, root: [u8; 32]) -> Result<()> {
             "/api/v1/passkeys/{id}",
             axum::routing::delete(p::delete).patch(p::rename),
         )
+        .route(
+            "/api/v1/consents/{client}",
+            axum::routing::delete(o::revoke_consent),
+        )
         .route("/enroll", get(|| async { page() }))
         .route("/flow/{id}", get(|| async { page() }))
         .route(
@@ -438,10 +488,19 @@ pub async fn serve(c: Config, pool: SqlitePool, root: [u8; 32]) -> Result<()> {
         )
         .route("/api/v1/session", get(info))
         .route("/api/v1/enrollments/redeem", post(p::redeem))
+        .route(
+            "/api/v1/enrollments/password",
+            post(crate::password::enroll),
+        )
         .route("/api/v1/passkeys/register/options", post(p::register))
         .route("/api/v1/passkeys/register/finish", post(p::registered))
         .route("/api/v1/login/passkey/options", post(p::login))
         .route("/api/v1/login/passkey/finish", post(p::authenticated))
+        .route("/api/v1/login/password", post(crate::password::login))
+        .route(
+            "/api/v1/password",
+            axum::routing::put(crate::password::set).delete(crate::password::remove),
+        )
         .route("/.well-known/openid-configuration", get(o::discovery))
         .route("/jwks", get(o::jwks))
         .route("/authorize", get(o::authorize).post(o::authorize))
@@ -484,6 +543,27 @@ pub fn healthcheck(mut addr: SocketAddr) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn agent_is_summarised_without_keeping_the_raw_header() {
+        let mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
+        assert_eq!(agent(mac).as_deref(), Some("Chrome · macOS"));
+        assert_eq!(
+            agent(&format!("{mac} Edg/140.0")).as_deref(),
+            Some("Edge · macOS")
+        );
+        let phone = "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.0 Mobile/15E148 Safari/604.1";
+        assert_eq!(agent(phone).as_deref(), Some("Safari · iOS"));
+        let android = "Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36";
+        assert_eq!(agent(android).as_deref(), Some("Chrome · Android"));
+        assert_eq!(
+            agent(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
+            )
+            .as_deref(),
+            Some("Firefox · Windows")
+        );
+        assert_eq!(agent("curl/8.7.1"), None);
+    }
     #[test]
     fn proxy_ip_requires_one_header_from_trusted_peer() {
         let peer = IpAddr::from([127, 0, 0, 1]);

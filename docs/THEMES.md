@@ -2,7 +2,7 @@
 
 AI 에게 테마를 맡길 때는 [AI용 안내서](AI-THEME-GUIDE.md)(서버에서는 `/docs/theme.md`)를 주면 된다. 예시는 모두 `tkid theme validate` 를 통과한다.
 
-[기본값](../src/theme/default.toml), [좌우 분할](../examples/themes/valley/theme.toml), [미니멀 다크](../examples/themes/noir/theme.toml), [Prism](../examples/themes/prism/theme.toml)을 참고한다. 관리할 디렉터리에는 theme.toml과 참조하는 자산만 둔다.
+[기본값](../src/theme/default.toml), [좌우 분할](../examples/themes/valley/theme.toml), [미니멀 다크](../examples/themes/noir/theme.toml), [Prism](../examples/themes/prism/theme.toml), [금 상감](../examples/themes/inlay/theme.toml)을 참고한다. 관리할 디렉터리에는 theme.toml과 참조하는 자산만 둔다.
 
 배경을 만들거나 고를 때는 [배경 그림 참고서](AI-IMAGE-GUIDE.md)(서버에서는 [이미지 AI용 공개본](/docs/image.md))의 캔버스 지도와 화면별 잘림 표를 참고한다.
 
@@ -38,7 +38,7 @@ validate는 인스턴스 없이 실행할 수 있다. import는 변경할 수 �
 | --- | --- |
 | schema_version, name | 정수 1 또는 2와 1~64자의 이름이 필수다. v2는 [motion] 표도 필요하다. 나머지는 내장 기본값을 쓴다. 알 수 없는 필드는 거절한다. |
 | background | kind는 solid, gradient, image 중 하나다. image일 때만 image에 자산 ID를 넣는다. align은 center, left, right, top, bottom, fit은 cover 또는 contain, overlay는 검정 불투명도 0~80%다. |
-| colors.light, colors.dark | background, surface, text, accent, error, focus에 #RRGGBB를 쓴다. 표면 대비 본문·강조·오류 4.5 이상, 포커스 3 이상을 요구한다. 버튼 글자색은 자동으로 고른다. |
+| colors.light, colors.dark | background, surface, text, accent, error, focus에 #RRGGBB를 쓴다. 표면 대비 본문·강조·오류 4.5 이상, 포커스 3 이상을 요구한다. 버튼 글자색은 자동으로 고른다. mark(포인트)는 선택 항목으로 로고와 카드 윗선, 목록 표시 같은 작은 장식에 쓴다. 적으면 표면 대비 3 이상이어야 하고 생략하면 accent를 쓴다. |
 | typography | font는 system 또는 WOFF2 자산 ID, size는 14~20px, weight는 400·500·600, leading은 1.35~1.9다. 보안 정보와 버튼은 시스템 글꼴로 표시한다. |
 | layout | placement는 center 또는 split, width는 340~560px, padding은 16~48px, radius는 0~36px, mobile은 center 또는 top이다. 치수는 단위 없는 정수다. |
 | copy.ko, copy.en | 로그인 제목 title 48자, 환영 문구 welcome 160자, 도움말 help 120자까지다. 브라우저 언어가 영어면 en을 쓴다. HTML, CSS, URL을 넣을 수 없다. 동의 문구는 고정한다. |

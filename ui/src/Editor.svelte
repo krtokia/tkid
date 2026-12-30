@@ -45,7 +45,7 @@
           return (
             (key === 'light' ? '밝게' : '어둡게') +
             ' · ' +
-            colors[k] +
+            (colors[k] ?? '포인트') +
             ' 대비가 ' +
             min +
             ' 미만입니다.'
@@ -261,13 +261,13 @@
 <div class="studio">
   <div class="head">
     <b>
-      <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-        <rect width="28" height="28" rx="8" fill="currentColor" /><path
-          d="M8 14h12m-6-6v12m-5-2 5 4 5-4"
-          stroke="white"
-          stroke-width="2.4"
-          stroke-linecap="round"
-          stroke-linejoin="round"
+      <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
+        <path
+          d="M8 0h12l8 8v12a8 8 0 0 1-8 8H8a8 8 0 0 1-8-8V8a8 8 0 0 1 8-8z"
+          fill="currentColor"
+        /><path
+          d="M14 7a4.2 4.2 0 0 1 2.4 7.65L17.9 21h-7.8l1.5-6.35A4.2 4.2 0 0 1 14 7z"
+          fill="white"
         />
       </svg>tkid
     </b>
@@ -401,6 +401,19 @@
                       </span>{/if}
                   </label>
                 {/each}
+                <label class="color">
+                  <input
+                    type="color"
+                    value={p.mark ?? p.accent}
+                    oninput={(e) => (p.mark = e.currentTarget.value)}
+                  />포인트 <code>{p.mark ?? '강조와 같음'}</code>
+                  <span class={{ low: ratio(p, 'mark') < limits.mark }}>
+                    {ratio(p, 'mark').toFixed(2)} / {limits.mark}
+                  </span>
+                </label>
+                {#if p.mark}
+                  <button onclick={() => delete p.mark}>포인트를 강조색과 같게</button>
+                {/if}
                 <small>카드와의 대비 / 최소 기준 · 버튼 글자색은 자동으로 정합니다.</small>
               {:else if tab === '배경'}
                 <Choice
