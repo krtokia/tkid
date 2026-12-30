@@ -91,7 +91,8 @@ pub async fn redeem(
     .bind(row.get::<i64, _>("generation"))
     .bind(now())
     .bind(now())
-    .bind(row.get::<i64, _>("expires"))
+    // 토큰을 넣은 브라우저의 등록 세션은 한 시간 안에 끝내야 한다.
+    .bind(row.get::<i64, _>("expires").min(now() + 3600))
     .execute(&mut *tx)
     .await?;
     audit(
@@ -151,10 +152,12 @@ pub(crate) async fn enrollment(
          FROM sessions s
          JOIN enrollments e ON e.hash=s.enrollment
          JOIN instance_state i ON i.generation=e.generation
-         WHERE s.hash=? AND s.revoked IS NULL AND e.expires>? AND i.initialized!=e.admin
+         WHERE s.hash=? AND s.revoked IS NULL AND s.expires>? AND e.expires>? AND
+         i.initialized!=e.admin
          AND (NOT e.existing_user OR EXISTS (SELECT 1 FROM users WHERE id=e.user_id AND active))",
     )
     .bind(&b.sid)
+    .bind(now())
     .bind(now())
     .fetch_one(db)
     .await?)

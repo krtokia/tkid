@@ -575,8 +575,15 @@ try {
     await api('login/password', { login: 'admin', password: good + ' 2' }, 400)
     // 초대받은 사람이 패스키 없이 비밀번호만으로 등록한다.
     await sleep(1100)
-    await api(redeem, { token: cli(['user', 'invite', 'guest', 'guest@example.test']) })
+    const invited = cli(['user', 'invite', 'guest', 'guest@example.test'])
+    // 초대는 7일, 관리자 재등록은 10분. 토큰을 넣은 뒤의 등록 세션은 한 시간이다.
+    const left = (sql) => db.prepare(sql).get().n - Math.floor(Date.now() / 1000)
+    const week = left("SELECT expires n FROM enrollments WHERE login='guest'")
+    assert.ok(week > 604700 && week <= 604800)
+    await api(redeem, { token: invited })
     await session()
+    const hour = left("SELECT expires n FROM sessions WHERE method='enroll' AND revoked IS NULL")
+    assert.ok(hour > 3500 && hour <= 3600)
     await api('enrollments/password', { password: 'too short' }, 400)
     await api('enrollments/password', { password: good })
     assert.equal((await session()).login, null)
@@ -605,6 +612,8 @@ try {
     // 관리자 재등록 토큰으로는 비밀번호를 정할 수 없다.
     await api(redeem, { token: cli(['user', 'enroll', 'admin']) })
     await session()
+    const short = left("SELECT max(expires) n FROM enrollments WHERE login='admin'")
+    assert.ok(short > 500 && short <= 600)
     await api('enrollments/password', { password: good }, 400)
   }
   if (group === 'account_keys') {
