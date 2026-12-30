@@ -4,11 +4,6 @@
   // 테마를 고치면 TKID_UPDATE_DEV=1 cargo test dev_preview_themes 로 다시 만든다.
   import themes from '../../dev/themes.json'
 
-  const assets = import.meta.glob('../../../examples/themes/*/assets/*', {
-    query: '?url',
-    import: 'default',
-    eager: true,
-  })
   const params = new URLSearchParams(location.search)
   let id = $state(themes[params.get('theme')] ? params.get('theme') : 'default')
   let mode = $state(matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
@@ -18,7 +13,8 @@
 
   $effect(() => {
     const name = theme.background.kind === 'image' ? theme.background.image : null
-    const url = name && assets[`../../../examples/themes/${id}/assets/${name}`]
+    // 테마 자산은 개발 서버가 내준다(vite.config.js 의 themeAssets).
+    const url = name && `/dev-theme/${id}/${name}`
     let live = true
     image = null
     if (url)
