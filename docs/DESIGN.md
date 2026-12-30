@@ -138,7 +138,7 @@ crates.io의 철회되지 않은 최신 정식 배포판을 docs.rs와 대조했
 | POST `/enrollments/redeem` | 초기 관리자, 초대 또는 기존 사용자 재등록 토큰을 한 번 소비해 대상이 고정된 등록 전용 세션을 연다. |
 | POST `/login/passkey/options`, `/login/passkey/finish` | 기기의 계정 선택으로 인증을 시작한다. 로그인명 입력은 예비 경로다. 서명 검증 후 세션을 교체한다. 재인증은 대상 동작과 현재 사용자에 묶는다. |
 | GET `/passkeys`, POST `/passkeys/register/options`, `/passkeys/register/finish`, PATCH·DELETE `/passkeys/{id}` | 본인 기기만 관리한다. 등록 전용 세션은 새 키 추가만 허용한다. 일반 세션에서 추가와 삭제에는 5분 이내 UV 인증이 필요하다. |
-| DELETE `/consents/{client_id}` | 본인이 앱에 준 동의를 거둔다. 그 앱에 내준 액세스 토큰과 미교환 코드도 함께 없애고 감사에 남긴다. 다음 로그인 때 동의를 다시 묻는다. GET `/passkeys`는 계정 페이지용으로 본인 정보(로그인명·이름·이메일·확인 여부), 허용한 앱, 본인이 한 최근 활동 12건(종류·결과·시각·앱 이름)을 함께 돌려준다. |
+| DELETE `/consents/{client_id}` | 본인이 앱에 준 동의를 거둔다. 그 앱에 내준 액세스 토큰과 미교환 코드도 함께 없애고 감사에 남긴다. 다음 로그인 때 동의를 다시 묻는다. GET `/passkeys`는 계정 페이지용으로 본인 정보(로그인명·이름·이메일·확인 여부), 허용한 앱, 본인이 한 최근 활동 12건(종류·결과·시각·앱 이름·접속 주소·브라우저 요약·쓴 패스키 이름)을 함께 돌려준다. |
 | POST `/flows/{id}/consent`, POST `/logout`(이 경로만 /api/v1 접두사 없음) | 서버에 기록한 범위에 허용/거절하거나 현재 세션과 연결된 토큰을 폐기한다. |
 | GET `/recovery`, POST `/recovery/generate`, DELETE `/recovery`, POST `/login/recovery` (v0.2) | 남은 개수 조회, 새 묶음 발급, 전체 폐기, 로그인명과 코드로 복구를 수행한다. |
 | POST `/login/password`, `/login/totp`, PUT `/password`, POST `/totp/setup`, `/totp/confirm`, DELETE `/totp` (선택) | 패스키로 재인증한 뒤 두 요소를 등록한다. 로그인 1단계에서는 TOTP 확인용 거래만 발급한다. |
@@ -230,7 +230,7 @@ TLS를 끝내는 Cloudflare와 LXC 관리자, 실행 중인 OP는 신뢰 경계 
 - [Cloudflare 헤더 문서](https://developers.cloudflare.com/fundamentals/reference/http-headers/#cf-connecting-ip)에 따라 원본 접속을 터널로 한정하고 **직접 연결한 피어**가 지정한 프록시일 때만 단일 유효 `CF-Connecting-IP`를 사용한다.
   프록시 모드에서 다른 피어, 누락·중복·비정상 헤더는 거절한다. 직접 모드는 소켓 IP만 쓴다. 임의 X-Forwarded-For와 같은 영역 Worker의 헤더 변경을 허용하지 않는다. Docker의 실제 피어와 우회 접속 차단을 배포 때 검증한다.
 - 데이터 디렉터리 제안은 `/var/lib/tkid`다. DB와 WAL, 암호화한 키 파일, 테마 자산을 전용 계정으로 관리한다. Docker에서는 이 경로만 쓰기 가능한 영속 볼륨으로 두고 설정과 비밀은 읽기 전용 마운트로 분리한다.
-- 구조화한 운영 로그는 표준 출력으로, 로그인·복구·관리·동의·키 변경·재사용 탐지는 감사 테이블로 보낸다. IP는 남용 탐지에 필요한 기간만 보관하고 감사에는 축약한다. 제안 보존 기간은 운영 14일, 감사 90일이다. DB 관리자에 대한 변조 방지는 별도 외부 보관이 필요하다.
+- 구조화한 운영 로그는 표준 출력으로, 로그인·복구·관리·동의·키 변경·재사용 탐지는 감사 테이블로 보낸다. 브라우저에서 온 일은 감사에 접속 IP 전체와 브라우저·OS 요약(User-Agent 원문은 아님), 쓴 패스키 이름을 함께 남겨 본인이 계정 페이지에서 본다. 지금은 가족·지인용이라 IP를 줄이지 않는다. 조직에 넘길 때는 축약하도록 바꾼다. 제안 보존 기간은 운영 14일, 감사 90일이다. DB 관리자에 대한 변조 방지는 별도 외부 보관이 필요하다.
 - 내부 전용 GET `/health/live`는 프로세스 응답, `/health/ready`는 DB·스키마·서명 키·설정 준비 여부를 200/503으로만 알린다. 디스크 부족, 시계 오차, 알림 적체, 백업 실패를 경보로 연결한다.
 
 **백업과 복원**

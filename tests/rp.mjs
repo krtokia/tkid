@@ -477,7 +477,12 @@ try {
     )
     assert.ok(view.activity.some((e) => e.event === 'consent' && e.ok && e.app === '시험 앱'))
     assert.ok(view.activity.some((e) => e.event === 'login' && e.ok))
-    for (const e of view.activity) assert.equal(Object.keys(e).sort().join(), 'app,at,event,ok')
+    for (const e of view.activity)
+      assert.equal(Object.keys(e).sort().join(), 'agent,app,at,detail,event,ip,ok')
+    const signed = view.activity.find((e) => e.event === 'login')
+    assert.equal(signed.ip, '127.0.0.1')
+    assert.equal(signed.detail, view.items[0].name)
+    assert.equal(signed.agent, null) // 시험 클라이언트는 브라우저가 아니다
     await api('consents/rp', {}, 403, { 'x-csrf-token': 'wrong' }, 'DELETE')
     await api('consents/unknown', {}, 400, {}, 'DELETE')
     assert.equal((await info(access)).status, 200)

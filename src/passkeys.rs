@@ -321,7 +321,7 @@ pub async fn authenticated(
     let assertion: PublicKeyCredential = serde_json::from_value(p.credential)?;
     let id = assertion.get_credential_id();
     let r = sqlx::query(
-        "SELECT p.data,p.user_id,u.login
+        "SELECT p.data,p.user_id,p.nickname,u.login
          FROM passkeys p
          JOIN users u ON u.id=p.user_id
          WHERE credential=? AND u.active",
@@ -403,7 +403,16 @@ pub async fn authenticated(
         .fetch_one(&mut *tx)
         .await?;
     }
-    audit(&mut tx, uid, uid, "login", true, &b.rid).await?;
+    audit_with(
+        &mut tx,
+        uid,
+        uid,
+        "login",
+        true,
+        &b.rid,
+        Some(r.get("nickname")),
+    )
+    .await?;
     tx.commit().await?;
     Ok(response(&raw))
 }
@@ -447,7 +456,7 @@ pub async fn account(State(a): State<App>, Extension(b): Extension<Browser>) -> 
     .collect();
     // 본인이 한 일만, 정해진 종류만 보여 준다. 요청 ID 같은 내부 값은 내보내지 않는다.
     let activity: Vec<Value> = sqlx::query(
-        "SELECT a.event,a.result,a.at,c.name app
+        "SELECT a.event,a.result,a.at,a.ip,a.agent,a.detail,c.name app
          FROM audit_events a
          LEFT JOIN clients c ON a.event IN ('consent','consent-revoke') AND c.id=a.target
          WHERE a.actor=? AND a.event IN
@@ -464,7 +473,10 @@ pub async fn account(State(a): State<App>, Extension(b): Extension<Browser>) -> 
             "event":r.get::<&str,_>("event"),
             "ok":r.get::<&str,_>("result")=="ok",
             "at":r.get::<i64,_>("at"),
-            "app":r.get::<Option<&str>,_>("app")
+            "app":r.get::<Option<&str>,_>("app"),
+            "ip":r.get::<Option<&str>,_>("ip"),
+            "agent":r.get::<Option<&str>,_>("agent"),
+            "detail":r.get::<Option<&str>,_>("detail")
         })
     })
     .collect();
@@ -511,7 +523,8 @@ async fn change(a: &App, b: &Browser, id: &str, name: Option<&str>) -> Reply {
     let user = session(&mut tx, b).await?.context("login")?;
     let uid: &str = user.get("id");
     let credential = B64.decode(id)?;
-    let event = if let Some(name) = name {
+    // 기록에는 사람이 알아볼 이름을 남긴다: 바꾼 뒤 이름, 지운 키의 이름.
+    let (event, label) = if let Some(name) = name {
         if !(1..=48).contains(&name.chars().count()) || name.chars().any(char::is_control) {
             return Err(anyhow::anyhow!("name").into());
         }
@@ -523,16 +536,16 @@ async fn change(a: &App, b: &Browser, id: &str, name: Option<&str>) -> Reply {
         .bind(uid)
         .fetch_one(&mut *tx)
         .await?;
-        "passkey-rename"
+        ("passkey-rename", name.to_owned())
     } else {
         if !recent(&user) {
             return Err(anyhow::anyhow!("reauthenticate").into());
         }
-        sqlx::query("DELETE FROM passkeys WHERE credential=? AND user_id=? AND (SELECT count(*) FROM passkeys WHERE user_id=?)>1 RETURNING user_id")
+        let gone = sqlx::query("DELETE FROM passkeys WHERE credential=? AND user_id=? AND (SELECT count(*) FROM passkeys WHERE user_id=?)>1 RETURNING nickname")
             .bind(credential).bind(uid).bind(uid).fetch_one(&mut *tx).await?;
-        "passkey-delete"
+        ("passkey-delete", gone.get("nickname"))
     };
-    audit(&mut tx, uid, id, event, true, &b.rid).await?;
+    audit_with(&mut tx, uid, id, event, true, &b.rid, Some(&label)).await?;
     tx.commit().await?;
     Ok(Json(json!({"ok":true})).into_response())
 }

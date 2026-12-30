@@ -126,10 +126,10 @@
         { id: 'photos', name: '사진첩', scopes: 'openid profile', granted: 1793664000 },
       ],
       activity: [
-        { event: 'login', ok: true, at: 1798156800 },
-        { event: 'consent', ok: true, at: 1793664000, app: '사진첩' },
-        { event: 'passkey-rename', ok: true, at: 1787619600 },
-        { event: 'register', ok: true, at: 1787616000 },
+        { event: 'login', ok: true, at: 1798156800, detail: '내 휴대폰', agent: 'Safari · iOS', ip: '203.0.113.24' },
+        { event: 'consent', ok: true, at: 1793664000, app: '사진첩', agent: 'Chrome · macOS', ip: '198.51.100.7' },
+        { event: 'passkey-rename', ok: true, at: 1787619600, detail: '노트북', agent: 'Chrome · macOS', ip: '198.51.100.7' },
+        { event: 'register', ok: true, at: 1787616000, agent: 'Chrome · macOS', ip: '198.51.100.7' },
         { event: 'consent', ok: false, at: 1785024000, app: '가계부' },
       ],
     }
@@ -243,6 +243,10 @@
     if (e.event === 'consent') return app + (e.ok ? ' 허용' : ' 거절')
     if (e.event === 'consent-revoke') return app + ' 허용 취소'
     return (events[e.event] ?? e.event) + (e.ok ? '' : ' 실패')
+  }
+  // 어느 패스키로, 어느 브라우저에서, 어느 주소에서 했는지. 옛 기록에는 없을 수 있다.
+  function origin(e) {
+    return [e.detail, e.agent, e.ip].filter(Boolean).join(' · ')
   }
   function moment(t) {
     return new Date(t * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
@@ -388,7 +392,10 @@
     {#each account.activity ?? [] as e}
       <div class="line log">
         <i class={{ bad: !e.ok }} aria-hidden="true"></i>
-        <span class="line-text">{happened(e)}</span>
+        <span class="line-text">
+          {happened(e)}
+          {#if origin(e)}<span>{origin(e)}</span>{/if}
+        </span>
         <time>{moment(e.at)}</time>
       </div>
     {:else}

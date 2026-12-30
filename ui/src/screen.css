@@ -519,6 +519,10 @@ li::before {
 .log .line-text {
   font-size: 0.92rem;
 }
+.log .line-text span {
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
 .log i {
   width: 0.5rem;
   height: 0.5rem;
