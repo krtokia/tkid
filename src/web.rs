@@ -26,6 +26,7 @@ pub struct Server {
     pub pending: Mutex<HashMap<String, crate::passkeys::Pending>>,
     failures: Mutex<HashMap<IpAddr, (Instant, u32)>>,
     slots: Semaphore,
+    pub hashing: Semaphore,
 }
 
 #[derive(Clone)]
@@ -206,6 +207,7 @@ async fn guard(a: App, peer: IpAddr, mut req: Request, next: Next, rid: &str) ->
         && matches!(
             path.as_str(),
             "/api/v1/login/passkey/finish"
+                | "/api/v1/login/password"
                 | "/api/v1/passkeys/register/finish"
                 | "/api/v1/enrollments/redeem"
         );
@@ -242,7 +244,8 @@ async fn guard(a: App, peer: IpAddr, mut req: Request, next: Next, rid: &str) ->
         let mut db = a.pool.acquire().await?;
         let Some(user) = session(&mut db, &browser_session)
             .await?
-            .filter(|u| u.get("admin"))
+            // 비밀번호로 들어온 세션에는 관리 화면을 열어 주지 않는다.
+            .filter(|u| u.get("admin") && u.get::<&str, _>("method") == "passkey")
         else {
             return Ok(StatusCode::FORBIDDEN.into_response());
         };
@@ -330,7 +333,7 @@ async fn info(State(a): State<App>, axum::Extension(b): axum::Extension<Browser>
     let mut db = a.pool.acquire().await?;
     let user = session(&mut db, &b).await?;
     Ok(Json(
-        json!({"issuer":a.c.issuer,"csrf":b.csrf,"admin":user.as_ref().is_some_and(|u|u.get::<bool,_>("admin")),"login":user.map(|u|u.get::<String,_>("login"))}),
+        json!({"issuer":a.c.issuer,"csrf":b.csrf,"password":a.c.password_login,"admin":user.as_ref().is_some_and(|u|u.get::<bool,_>("admin")),"login":user.map(|u|u.get::<String,_>("login"))}),
     )
     .into_response())
 }
@@ -410,6 +413,7 @@ pub async fn serve(c: Config, pool: SqlitePool, root: [u8; 32]) -> Result<()> {
         pending: Mutex::default(),
         failures: Mutex::default(),
         slots: Semaphore::new(16),
+        hashing: Semaphore::new(2),
     });
     let app = Router::new()
         .route("/", get(|| async { page() }))
@@ -488,6 +492,11 @@ pub async fn serve(c: Config, pool: SqlitePool, root: [u8; 32]) -> Result<()> {
         .route("/api/v1/passkeys/register/finish", post(p::registered))
         .route("/api/v1/login/passkey/options", post(p::login))
         .route("/api/v1/login/passkey/finish", post(p::authenticated))
+        .route("/api/v1/login/password", post(crate::password::login))
+        .route(
+            "/api/v1/password",
+            axum::routing::put(crate::password::set).delete(crate::password::remove),
+        )
         .route("/.well-known/openid-configuration", get(o::discovery))
         .route("/jwks", get(o::jwks))
         .route("/authorize", get(o::authorize).post(o::authorize))

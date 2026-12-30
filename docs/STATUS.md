@@ -25,7 +25,7 @@ cargo build --locked
 node tests/rp.mjs
 ```
 
-위 명령을 모두 통과했다. `cargo test`는 Rust 단위 시험 12개와 HTTP 통합 시험 16개를 실행한다. 영역마다 별도 서버와 DB를 쓴다. 예를 들어 `cargo test --test http account_keys`로 계정 시험만 재현한다. 마지막 명령은 기존 1단계 전체 RP 흐름을 실행한다. `TKID_TEST_ISSUER=http://localhost:3000 node tests/rp.mjs`로 로컬 개발용 issuer에서도 같은 흐름을 확인했다([로컬에서 화면 고치기](LOCAL-DEV.md)). 앱을 비활성화하는 PKCE 정책 시험은 다음 로그인 시험에 영향을 주지 않도록 별도 DB로 실행한다. 스크립트가 target 아래에 일회용 SQLite와 시험용 키 파일을 만들고 루프백의 임시 포트에서 `tkid serve`를 직접 실행한다. 완료 후 프로세스와 임시 자료를 정리한다. 별도 인증서나 외부 서비스, 서버의 인증 우회 기능이 필요 없다.
+위 명령을 모두 통과했다. `cargo test`는 Rust 단위 시험 15개와 HTTP 통합 시험 17개를 실행한다. 영역마다 별도 서버와 DB를 쓴다. 예를 들어 `cargo test --test http account_keys`로 계정 시험만 재현한다. 마지막 명령은 기존 1단계 전체 RP 흐름을 실행한다. `TKID_TEST_ISSUER=http://localhost:3000 node tests/rp.mjs`로 로컬 개발용 issuer에서도 같은 흐름을 확인했다([로컬에서 화면 고치기](LOCAL-DEV.md)). 앱을 비활성화하는 PKCE 정책 시험은 다음 로그인 시험에 영향을 주지 않도록 별도 DB로 실행한다. 스크립트가 target 아래에 일회용 SQLite와 시험용 키 파일을 만들고 루프백의 임시 포트에서 `tkid serve`를 직접 실행한다. 완료 후 프로세스와 임시 자료를 정리한다. 별도 인증서나 외부 서비스, 서버의 인증 우회 기능이 필요 없다.
 
 ## 설정과 실행
 
@@ -39,7 +39,7 @@ root_key_file = "/etc/tkid/root.key"
 trusted_proxies = []
 ```
 
-- 환경변수는 `TKID_ISSUER`, `TKID_LISTEN`, `TKID_DATA_DIR`, `TKID_ROOT_KEY_FILE`, `TKID_TRUSTED_PROXIES`다. 프록시 IP 여러 개는 쉼표로 구분한다.
+- 환경변수는 `TKID_ISSUER`, `TKID_LISTEN`, `TKID_DATA_DIR`, `TKID_ROOT_KEY_FILE`, `TKID_TRUSTED_PROXIES`, `TKID_PASSWORD_LOGIN`이다. 마지막 것은 비밀번호 로그인(선택, 기본 `false`)을 켠다. `config.toml`에서는 `password_login = true`다. 프록시 IP 여러 개는 쉼표로 구분한다.
 - issuer는 마지막 슬래시가 없는 단일 HTTPS 출처이며 DB에 고정한다. RP ID는 호스트 부분이다. 임의의 Host·Forwarded로 재구성하지 않는다. HTTP 리스너 앞에서 고정 출처의 TLS를 종료해야 브라우저에서 Secure 쿠키와 패스키를 사용할 수 있다.
 - 직접 모드는 소켓 IP만 쓴다. 프록시 목록을 설정하면 등록 피어에서 온 단일 유효 CF-Connecting-IP만 허용한다. CF-Worker가 있는 요청은 거절한다. 프록시 외의 원본 접근 차단과 헤더 덮어쓰기는 배포 환경에서도 확인해야 한다.
 - 동일한 디렉터리와 설정을 쓰는 보호된 로컬 터미널에서 CLI를 실행한다. 아래의 계정과 콜백은 시험 예시다. 초기화·초대·클라이언트 추가·비밀 교체의 일회성 출력은 로그나 명령 인자, URL에 넣지 않는다.

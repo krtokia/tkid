@@ -50,7 +50,7 @@ fn take(a: &App, b: &Browser, id: &str) -> Result<Ceremony> {
     Ok(map.remove(id).unwrap().action)
 }
 
-fn response(raw: &str) -> Response {
+pub(crate) fn response(raw: &str) -> Response {
     let mut r = Json(json!({"ok":true})).into_response();
     set_cookie(&mut r, "tkid", raw);
     r
@@ -309,6 +309,51 @@ pub async fn login(
     )
 }
 
+/// 지금 세션을 끊고 새 로그인 세션을 만든다. 진행 중인 앱 로그인이 있으면 이어 붙인다.
+pub(crate) async fn sign_in(
+    tx: &mut SqliteConnection,
+    b: &Browser,
+    uid: &str,
+    method: &str,
+    flow: Option<&str>,
+) -> Result<String> {
+    revoke(tx, b).await?;
+    let raw = random()?;
+    let sid = digest("session", &raw);
+    sqlx::query(
+        "INSERT INTO sessions(hash,user_id,method,generation,auth_time,touched,expires)
+         SELECT ?,id,?,generation,?,?,?
+         FROM users
+         WHERE id=? AND active
+         RETURNING hash",
+    )
+    .bind(&sid)
+    .bind(method)
+    .bind(now())
+    .bind(now())
+    .bind(now() + 43200)
+    .bind(uid)
+    .fetch_one(&mut *tx)
+    .await?;
+    if let Some(flow) = flow {
+        sqlx::query(
+            "UPDATE auth_requests
+             SET session=?,stage='authenticated'
+             WHERE id=? AND binding=? AND stage='login' AND (session IS NULL OR session=?) AND
+             expires>?
+             RETURNING id",
+        )
+        .bind(sid)
+        .bind(flow)
+        .bind(&b.binding)
+        .bind(&b.sid)
+        .bind(now())
+        .fetch_one(&mut *tx)
+        .await?;
+    }
+    Ok(raw)
+}
+
 pub async fn authenticated(
     State(a): State<App>,
     Extension(b): Extension<Browser>,
@@ -370,39 +415,7 @@ pub async fn authenticated(
     .bind(n)
     .fetch_one(&mut *tx)
     .await?;
-    revoke(&mut tx, &b).await?;
-    let raw = random()?;
-    let sid = digest("session", &raw);
-    sqlx::query(
-        "INSERT INTO sessions(hash,user_id,method,generation,auth_time,touched,expires)
-         SELECT ?,id,'passkey',generation,?,?,?
-         FROM users
-         WHERE id=? AND active
-         RETURNING hash",
-    )
-    .bind(&sid)
-    .bind(now())
-    .bind(now())
-    .bind(now() + 43200)
-    .bind(uid)
-    .fetch_one(&mut *tx)
-    .await?;
-    if let Some(flow) = flow {
-        sqlx::query(
-            "UPDATE auth_requests
-             SET session=?,stage='authenticated'
-             WHERE id=? AND binding=? AND stage='login' AND (session IS NULL OR session=?) AND
-             expires>?
-             RETURNING id",
-        )
-        .bind(sid)
-        .bind(flow)
-        .bind(&b.binding)
-        .bind(&b.sid)
-        .bind(now())
-        .fetch_one(&mut *tx)
-        .await?;
-    }
+    let raw = sign_in(&mut tx, &b, uid, "passkey", flow.as_deref()).await?;
     audit_with(
         &mut tx,
         uid,
@@ -460,7 +473,8 @@ pub async fn account(State(a): State<App>, Extension(b): Extension<Browser>) -> 
          FROM audit_events a
          LEFT JOIN clients c ON a.event IN ('consent','consent-revoke') AND c.id=a.target
          WHERE a.actor=? AND a.event IN
-          ('login','logout','register','passkey-rename','passkey-delete','consent','consent-revoke')
+          ('login','logout','register','passkey-rename','passkey-delete','consent','consent-revoke',
+           'password-set','password-remove')
          ORDER BY a.id DESC
          LIMIT 12",
     )
@@ -480,6 +494,11 @@ pub async fn account(State(a): State<App>, Extension(b): Extension<Browser>) -> 
         })
     })
     .collect();
+    let changed: Option<i64> = sqlx::query("SELECT changed FROM passwords WHERE user_id=?")
+        .bind(uid)
+        .fetch_optional(&mut *db)
+        .await?
+        .map(|r| r.get("changed"));
     Ok(Json(json!({
         "recent":recent(&user),
         "items":items,
@@ -491,6 +510,7 @@ pub async fn account(State(a): State<App>, Extension(b): Extension<Browser>) -> 
             "admin":user.get::<bool,_>("admin")
         },
         "apps":apps,
+        "password":{"enabled":a.c.password_login,"set":changed.is_some(),"changed":changed},
         "activity":activity
     }))
     .into_response())

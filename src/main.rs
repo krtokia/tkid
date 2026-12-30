@@ -4,6 +4,7 @@ mod config;
 mod keys;
 mod oidc;
 mod passkeys;
+mod password;
 mod theme;
 mod web;
 use anyhow::{Context, Result, ensure};

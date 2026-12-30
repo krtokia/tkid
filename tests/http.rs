@@ -31,6 +31,7 @@ rp_tests!(
     themes,
     account_keys,
     account_view,
+    password,
     user_enroll,
     session_csrf,
     backoff_proxy

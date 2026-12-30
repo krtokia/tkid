@@ -18,7 +18,9 @@
     login = $state(''),
     error = $state(''),
     busy = $state(false),
-    named = $state(false)
+    named = $state(false),
+    typed = $state(false),
+    secret = $state('')
   let account = $state({ items: [] })
   const who = $derived(account.user ?? { login: session.login ?? '', name: session.login ?? '' })
   let controller
@@ -121,6 +123,7 @@
         { id: 'laptop', name: '노트북', created: 1787616000, last_used: 1797984000 },
       ],
       user: { login: 'minji', name: '김민지', email: 'minji@example.test', verified: true },
+      password: { enabled: true, set: true, changed: 1787616000 },
       apps: [
         { id: 'notes', name: '모아 노트', scopes: 'openid profile email', granted: 1787616000 },
         { id: 'photos', name: '사진첩', scopes: 'openid profile', granted: 1793664000 },
@@ -218,6 +221,38 @@
       busy = false
     }
   }
+  // 선택 기능: 서버 설정에서 켠 인스턴스에서만 보인다.
+  async function signIn() {
+    busy = true
+    error = ''
+    try {
+      await api('login/password', { login, password: secret, flow: id })
+      secret = ''
+      controller?.abort()
+      if (id) return proceed()
+      await start()
+    } catch (e) {
+      error = e.message.includes('초 후') ? e.message : '로그인명이나 비밀번호가 맞지 않습니다.'
+    } finally {
+      busy = false
+    }
+  }
+  async function password(remove) {
+    if (remove && !confirm('비밀번호를 삭제할까요? 패스키로만 로그인하게 됩니다.')) return
+    busy = true
+    error = ''
+    try {
+      if (remove) await api('password', {}, 'DELETE')
+      else await api('password', { password: secret }, 'PUT')
+      secret = ''
+      account = await api('passkeys')
+    } catch (e) {
+      error = e.message
+      await start()
+    } finally {
+      busy = false
+    }
+  }
   async function revoke(app) {
     if (!confirm(app.name + ' 앱에 준 허용을 취소할까요? 다음에 로그인할 때 다시 묻습니다.')) return
     busy = true
@@ -237,6 +272,8 @@
     register: '패스키 등록',
     'passkey-rename': '패스키 이름 변경',
     'passkey-delete': '패스키 삭제',
+    'password-set': '비밀번호 설정',
+    'password-remove': '비밀번호 삭제',
   }
   function happened(e) {
     const app = e.app ?? '앱'
@@ -362,6 +399,59 @@
       </button>
     {/if}
   </div>
+
+  {#if account.password?.enabled || account.password?.set}
+    <div class="block">
+      <h2>비밀번호</h2>
+      <p class="hint">
+        패스키를 쓸 수 없는 기기에서 로그인명과 비밀번호로 로그인합니다. 패스키보다 약하니 다른
+        곳에서 쓰지 않는 긴 비밀번호를 쓰세요. 비밀번호로 로그인하면 패스키와 비밀번호는 바꿀 수
+        없습니다.
+      </p>
+      <div class="line">
+        <div class="line-text">
+          <strong>{account.password.set ? '설정됨' : '설정하지 않음'}</strong>
+          {#if account.password.set}<span>{date(account.password.changed)} 변경</span>{/if}
+        </div>
+        {#if account.password.set}
+          <button
+            class="secondary"
+            disabled={busy || !account.recent}
+            onclick={() => password(true)}
+          >
+            삭제
+          </button>
+        {/if}
+      </div>
+      {#if !account.recent}
+        <p class="hint">설정하거나 삭제하려면 위에서 패스키로 다시 인증하세요.</p>
+      {:else if account.password.enabled}
+        <form
+          class="pass"
+          onsubmit={(e) => {
+            e.preventDefault()
+            password(false)
+          }}
+        >
+          <input hidden autocomplete="username" value={who.login} readonly />
+          <label>
+            {account.password.set ? '새 비밀번호' : '비밀번호'} (12자 이상)
+            <input
+              required
+              type="password"
+              minlength="12"
+              maxlength="128"
+              autocomplete="new-password"
+              bind:value={secret}
+            />
+          </label>
+          <button class="secondary" disabled={busy}>
+            {account.password.set ? '비밀번호 변경' : '비밀번호 설정'}
+          </button>
+        </form>
+      {/if}
+    </div>
+  {/if}
 
   <div class="block">
     <h2>허용한 앱 <span class="count">{account.apps?.length ?? 0}</span></h2>
@@ -493,6 +583,33 @@
               </label>
               <button disabled={busy} class="secondary">이 계정으로 인증</button>
             </form>
+          {/if}
+          {#if session.password}
+            <button class="text" aria-expanded={typed} onclick={() => (typed = !typed)}>
+              비밀번호로 로그인
+            </button>
+            {#if typed}
+              <form
+                onsubmit={(e) => {
+                  e.preventDefault()
+                  signIn()
+                }}
+              >
+                <label>
+                  로그인명<input required bind:value={login} autocomplete="username" />
+                </label>
+                <label>
+                  비밀번호<input
+                    required
+                    type="password"
+                    maxlength="128"
+                    bind:value={secret}
+                    autocomplete="current-password"
+                  />
+                </label>
+                <button disabled={busy} class="secondary">로그인</button>
+              </form>
+            {/if}
           {/if}
           {#if copy.help}<p class="help">{copy.help}</p>{/if}
           {#if !id && !preview}<a href="/enroll">초대받은 계정 등록</a>{/if}
